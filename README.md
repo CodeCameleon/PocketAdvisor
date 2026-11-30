@@ -4,7 +4,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 20+ and npm 11+](https://nodejs.org)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
 

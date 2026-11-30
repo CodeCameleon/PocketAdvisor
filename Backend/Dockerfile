@@ -4,7 +4,7 @@
 # Build stage: compiles and publishes the application with the .NET SDK.
 # It runs on the platform of the build machine and cross-compiles for the target architecture.
 # -----------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 ARG TARGETARCH
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
