@@ -5,6 +5,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Settings", "Settings", "{3E
 		Directory.Build.props = Directory.Build.props
 		Directory.Packages.props = Directory.Packages.props
 		..\docker-compose.yml = ..\docker-compose.yml
+		global.json = global.json
+		nuget.config = nuget.config
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.Enums", "PocketAdvisor.Enums\PocketAdvisor.Enums.csproj", "{BB7AB731-315B-4D22-AD90-C1091DD68EDA}"
@@ -22,6 +24,25 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.Responses", "PocketAdvisor.Responses\PocketAdvisor.Responses.csproj", "{4B2873F5-618F-4E7C-BF37-4A8481A81367}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.WebApplication", "PocketAdvisor.WebApplication\PocketAdvisor.WebApplication.csproj", "{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "GitHub", "GitHub", "{A629A416-957C-4CEA-A6E6-85ED31ED804A}"
+	ProjectSection(SolutionItems) = preProject
+		..\.github\dependabot.yml = ..\.github\dependabot.yml
+		..\.github\security-policy.json = ..\.github\security-policy.json
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Workflows", "Workflows", "{0253EDD4-8C9D-484C-8FCD-4A535BA5C647}"
+	ProjectSection(SolutionItems) = preProject
+		..\.github\workflows\ci.yml = ..\.github\workflows\ci.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC34AA-FEA2-4F2F-9CCE-E4CE6C703F19}"
+	ProjectSection(SolutionItems) = preProject
+		..\.github\scripts\image-config-digest.sh = ..\.github\scripts\image-config-digest.sh
+		..\.github\scripts\install-trivy.sh = ..\.github\scripts\install-trivy.sh
+		..\.github\scripts\security_gate.py = ..\.github\scripts\security_gate.py
+		..\.github\scripts\test_security_gate.py = ..\.github\scripts\test_security_gate.py
+	EndProjectSection
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -61,5 +82,9 @@ Global
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{0253EDD4-8C9D-484C-8FCD-4A535BA5C647} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
+		{AEBC34AA-FEA2-4F2F-9CCE-E4CE6C703F19} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
 	EndGlobalSection
 EndGlobal

@@ -47,6 +47,8 @@ The application supports two user roles:
 | Email delivery | **Resend SDK** | Resend offers template-based transactional email with a minimal SDK. Templates for email-verification and password-reset are maintained in the Resend dashboard and referenced by GUID, keeping HTML out of source control. |
 | Secrets management | **SecureStore** | Sensitive configuration values (JWT signing key, token HMAC secrets, Resend API key) are stored in an encrypted `secrets.bin` file rather than plain `appsettings.json` or environment variables, reducing accidental exposure. |
 | API documentation | **Swashbuckle / Swagger** | Auto-generates an OpenAPI spec from controller attributes, giving developers a browsable, testable API surface with zero extra effort. |
+| Static analysis | **.NET analyzers + `.editorconfig` + `dotnet format`** | The built-in .NET analyzers run on every build with the recommended rule set of the latest analysis level, and `EnforceCodeStyleInBuild` makes the compiler enforce the C# code style and naming rules of the root `.editorconfig` too, so the IDE, `dotnet build` and `dotnet format --verify-no-changes` report the same findings. Every warning is treated as an error, locally as well as in CI, so a build with any finding fails. No third-party analyzer package is needed. |
+| Reproducible builds | **`global.json` + `nuget.config` + NuGet lock files** | `Backend/global.json` pins the SDK to the .NET 10 line, and every project commits a `packages.lock.json` with the exact direct and transitive package versions and their hashes. `Backend/nuget.config` clears the machine-level package sources and maps every package to nuget.org, so local and CI restores use the same single source. On GitHub Actions the restore runs in locked mode, so a changed dependency graph fails the build instead of slipping in silently. NuGet audit checks all packages, transitive ones included, for known vulnerabilities. |
 
 ### 2.2 Frontend
 
@@ -57,16 +59,24 @@ The application supports two user roles:
 | UI component library | **Angular Material 21** | Google's officially supported Material Design component library for Angular. Provides accessible, polished components (dialogs, tables, form fields, buttons, icons) that accelerate development and enforce visual consistency. Chosen because it integrates natively with Angular's change detection, animations, and CDK. |
 | HTTP client | **Angular `HttpClient` with Fetch API** | The native Angular HTTP client, configured with `withFetch()` to use the modern browser Fetch API instead of `XMLHttpRequest`, giving better streaming and abort support. |
 | Reactive state | **Angular Signals** | Used for component-level state (`signal()`, `computed()`) to avoid unnecessary re-renders and make reactivity explicit without introducing a third-party state library. |
-| Session persistence | **`localStorage`** | JWT and refresh tokens are stored in `localStorage` so that sessions survive page refreshes. The session interceptor reads from this store on every request. |
-| Charts | **Chart.js (CDN)** | A lightweight, canvas-based charting library loaded via a CDN `<script>` tag in `index.html`. Avoids bundling Chart.js into the main chunk — reducing initial download size — while still being available globally via `declare const Chart: any`. |
-| Code formatting | **Prettier** | Enforces a consistent code style across all TypeScript, HTML, and CSS files with no per-developer configuration drift. |
+| Session persistence | **In-memory JWT + `HttpOnly` refresh token cookie** | The JWT is held only in a signal in memory, and the refresh token is set by the backend as an `HttpOnly; Secure; SameSite=Strict` cookie, so neither token can be read from any storage by an injected script. Sessions survive page reloads because an app initializer exchanges the cookie for a new JWT on startup. |
+| Charts | **Chart.js (CDN)** | A lightweight, canvas-based charting library loaded via a CDN `<script>` tag in `index.html`. Avoids bundling Chart.js into the main chunk — reducing initial download size — while still being available globally. Because no Chart.js package (and therefore no type definitions) is installed, `item-detail.ts` declares minimal local types for the parts of the library it uses. |
+| Configuration | **Angular environment files** | The API base URL lives in `src/environments/environment.ts` (local backend) and `environment.prod.ts` (production API). The production build configuration swaps them with `fileReplacements`, so the production build no longer silently targets `localhost`, and the Docker image selects the configuration with a build argument. |
+| Code formatting | **Prettier** | Enforces a consistent code style across all TypeScript, HTML, and CSS files with no per-developer configuration drift. `prettier --check` verifies the formatting without changing files; build output and dependencies are excluded in `.prettierignore`. |
+| Linting | **ESLint + typescript-eslint + angular-eslint** | `ng lint` runs ESLint with the recommended rule sets of ESLint, typescript-eslint and angular-eslint (`eslint.config.mjs`), including the template and accessibility rules for the HTML templates, so unused code, `any` types and Angular-specific mistakes are reported before review. angular-eslint follows the Angular major version, so it is kept on the v21 line together with the framework. |
+| Dependency management | **`package-lock.json` + `npm ci` + `npm audit`** | The lock file pins every direct and transitive package with its integrity hash, and `npm ci` installs exactly those versions, in the Docker build as well as in the static checks. `npm audit --omit=dev --audit-level=high` fails on any known high or critical vulnerability in the production dependencies, the code shipped to the browser. Development tooling is outside this gate. Chart.js is loaded from a CDN, so it is not covered by the audit. |
 
 ### 2.3 Infrastructure
 
 | Concern | Choice | Reasoning |
 |---|---|---|
 | Database | **PostgreSQL 17 (Alpine)** | A robust, open-source relational database. The Alpine image keeps the container footprint small. PostgreSQL's support for `uuid` primary keys, precise `numeric` types, and JSON fits the data model well. |
-| Containerisation | **Docker Compose** | A single `docker-compose.yml` spins up the database with environment-variable-driven credentials and a named volume for data persistence. Health checks ensure the backend only connects once the database is ready. |
+| Web server | **nginx (unprivileged image)** | Serves the built Angular bundle in the frontend container. It is small, fast at serving static files, and the `nginx/nginx-unprivileged` image runs as a non-root user out of the box. The slim Alpine variant of the stable line is used: it is rebuilt weekly on the current Alpine release and leaves out the dynamic modules and `curl`, which this configuration does not need, so the image has fewer packages to scan and patch. The older `nginxinc/nginx-unprivileged` images are no longer updated since NGINX 1.30.6. The configuration adds the SPA fallback to `index.html`, caching rules for the hashed bundle files, gzip compression, and the security headers. |
+| Containerisation | **Docker Compose** | A single `docker-compose.yml` runs the database, the backend API and the frontend. Settings come from a git-ignored `.env` file (template: `.env.example`), and the database keeps its data in a named volume. The API image is built by a multi-stage `Backend/Dockerfile`: the .NET SDK is only used in the build stage, and the runtime image runs as a non-root user and contains no secrets. The API only starts once the database health check passes, and its own `GET /health` check lets Compose wait for a usable service. The frontend image is built by a multi-stage `Frontend/Dockerfile`: Node.js only exists in the build stage, and the runtime image is an unprivileged nginx serving the static bundle with its own `GET /health` check. All ports are published on the loopback interface only. |
+| Dockerfile linting | **hadolint** | `hadolint` checks both Dockerfiles against the Dockerfile best-practice rules and runs ShellCheck on the shell commands in the `RUN` steps. The shared `.hadolint.yaml` at the repository root makes every finding fail the check, only allows base images from `mcr.microsoft.com` and Docker Hub, and requires the OCI title, version and source labels on every final image. The tool runs from a `hadolint/hadolint` image pinned by tag and digest, so the rules do not change without a deliberate version bump. The API runtime image installs no extra OS packages: its health check uses the built-in `/dev/tcp` of bash, not `curl`, so the image stays smaller and has one less package to scan and patch. |
+| Continuous integration | **GitHub Actions** | `.github/workflows/ci.yml` runs on every pull request to and every push to `main` (the release branch) and `dev` (the working branch). The backend and frontend static checks, the Dockerfile lint, a secret scan and the unit tests of the security gate run in parallel; the images are built only once all of them pass, and are then scanned. Each image is built once and saved as an archive with a SHA-256 checksum and a `build-info.json`, so the later jobs check exactly the built artifact instead of a rebuild. Every job has read-only access, no job uses secrets, and every action is pinned to a full commit SHA. GitHub Actions was chosen because the repository is hosted on GitHub, so the results appear directly on the commits and pull requests. |
+| Image scanning | **Trivy + security gate** | Trivy (pinned version, installed only after its SHA-256 is verified) produces a CycloneDX SBOM and a vulnerability report of each built image archive. A separate gate script (`.github/scripts/security_gate.py`) applies `.github/security-policy.json` and returns PASS, BLOCK or ERROR: CRITICAL and HIGH findings block, an incomplete report, a report about another image or a vulnerability database older than 24 hours is an ERROR, and an accepted finding needs a narrow, owned exception with an expiry. Keeping the scanner and the decision separate keeps the policy readable, reviewable and testable on its own; the gate has its own unit tests. The reports and the decision are kept as a run artifact. The same Trivy release also scans the source for committed secrets. |
+| Dependency updates | **Dependabot** | `.github/dependabot.yml` checks daily and opens pull requests against `dev` for the pinned action SHAs, the NuGet and npm packages and the base images, so pinning does not turn into silently outdated dependencies. Every update goes through the full pipeline. |
 
 ---
 
@@ -80,7 +90,7 @@ The backend follows a layered architecture organized into six separate C# projec
 PocketAdvisor.WebApplication       ← HTTP entry point (controllers, middleware, DI wiring)
          │
          ▼
-PocketAdvisor.Services             ← Business logic, validation, JWT generation, token management
+PocketAdvisor.Services             ← Business logic, validation, JWT generation, token management, email dispatch
          │
          ▼
 PocketAdvisor.Repositories         ← Data access abstraction (generic CRUD over EF Core)
@@ -104,6 +114,8 @@ PocketAdvisor.Responses            ← Outbound DTO records returned to clients
 - **Unit-of-Work via `TransactionManager`.** Database transactions are managed by `ITransactionManager`, which wraps `IDbContextTransaction`. Services call `BeginTransactionAsync`, `SaveChangesAsync` (for intermediate saves within a transaction), and `CommitTransactionAsync`. If anything throws, the manager rolls back automatically. This prevents partial writes.
 
 - **FluentResults for business errors.** Controllers never throw for expected error conditions. Services return `Result` or `Result<T>`, and the `BaseController.HandleFailure` method inspects error metadata keys (`NotFound`, `Conflict`) to choose the right HTTP status code without duplicate branching logic.
+
+- **Infrastructure behind service interfaces.** Controllers only translate between HTTP and service calls. Outgoing email is sent by `ResendEmailClient`, which wraps the Resend SDK and builds the verification and password-reset links from the frontend options. Clients are gateways to external systems, not business services: they do not inherit `BaseService` or implement `IBaseService`, so they cannot be exposed through a controller. `UserService` depends on `IEmailClient` like it depends on a repository, and dispatches the email after the token is committed, so plain one-time tokens never leave the service layer.
 
 - **Centralised exception middleware.** `ExceptionHandlingMiddleware` sits at the top of the pipeline and catches any unhandled exception, logging it and returning a structured `ProblemDetails` JSON response with status 500. In Development mode the actual exception message is included; in production a generic message is used.
 
@@ -137,11 +149,13 @@ src/app/
 
 - **Lazy-loaded feature modules.** Each feature area is a separate Angular module loaded on demand via `loadChildren`. This keeps the initial bundle small; the router only downloads a module's code when the user navigates to it.
 
-- **Route guards for access control.** `authGuard` checks whether a JWT is stored before allowing access to any authenticated route. `adminGuard` additionally decodes the JWT payload client-side and checks the role claim, redirecting non-admins to the login page. `noAuthGuard` prevents already-authenticated users from seeing the auth pages.
+- **Route guards for access control.** `authGuard` checks whether a JWT is held in memory (restored from the refresh token cookie by an app initializer before the first navigation) before allowing access to any authenticated route. `adminGuard` additionally decodes the JWT payload client-side and checks the role claim, redirecting non-admins to the login page. `noAuthGuard` prevents already-authenticated users from seeing the auth pages.
 
-- **Silent token refresh in the interceptor.** `sessionInterceptor` attaches the stored JWT as a `Bearer` token to every outgoing request (except the refresh endpoint itself). On receiving a 401, it automatically calls the refresh endpoint to obtain a new JWT and refresh token, then retries the original request. A shared `Observable` (`shareReplay(1)`) ensures that if multiple requests 401 simultaneously, only one refresh call is made and all callers wait for it.
+- **Silent token refresh in the interceptor.** `sessionInterceptor` attaches the in-memory JWT as a `Bearer` token to every outgoing request (except the `/sessions` endpoints, which authenticate with the refresh token cookie). On receiving a 401, it calls `SessionService.refresh()`, which sends the `HttpOnly` refresh token cookie (`withCredentials`) and receives a new JWT and a rotated cookie, then retries the original request. `SessionService` shares the in-flight refresh (`shareReplay(1)`), so if multiple requests 401 simultaneously, or the startup restore is still running, only one refresh call is made and all callers wait for it. This matters because each refresh token is single-use.
 
 - **Server-side error mapping via `ApiErrorService`.** The backend returns `ValidationProblemDetails` with a map of property names to error messages. `ApiErrorService.applyErrors` walks that map, resolves both flat keys (`"Email"`) and nested array paths (`"Items[0].ItemId"`) to the matching `AbstractControl`, and calls `setErrors({ serverError: message })` on it. This keeps all validation feedback inside the reactive form without any frontend validators.
+
+- **Environment files per build configuration.** Services build their URLs from `environment.apiUrl`. `environment.ts` targets the local backend and is used by the development configuration; the production configuration replaces it with `environment.prod.ts` (`fileReplacements`), which targets the production API. The Docker build selects the configuration with its `BUILD_CONFIGURATION` argument.
 
 - **Signals for component state.** Pages use `signal()` for loading flags, data arrays, and selected IDs, and `computed()` for derived values. This makes data flow explicit and avoids `ngOnChanges` boilerplate.
 
@@ -215,14 +229,17 @@ The `Quantity` value object stored in `TransactionItem.Amount` is a fully compar
 
 ## 5. API Reference
 
-All endpoints are prefixed with `/api`. Authenticated endpoints require an `Authorization: Bearer <jwt>` header. The application only exposes the Swagger JSON document and UI in the development environment.
+All endpoints are prefixed with `/api`, except the infrastructure health check endpoint (see [Health](#health)). Authenticated endpoints require an `Authorization: Bearer <jwt>` header. The application only exposes the Swagger JSON document and UI in the development environment.
 
 ### Sessions
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/api/sessions/login` | None | Authenticate; returns JWT + refresh token |
-| POST | `/api/sessions/refresh` | None | Rotate refresh token; returns new JWT + refresh token |
+| POST | `/api/sessions/login` | None | Authenticate; returns the JWT in the body and sets the refresh token cookie |
+| POST | `/api/sessions/refresh` | Refresh token cookie | Rotate the refresh token cookie; returns a new JWT in the body |
+| POST | `/api/sessions/logout` | Refresh token cookie (optional) | Revoke the refresh token and clear its cookie; always `204 No Content` |
+
+The refresh token never appears in a request or response body. It is exchanged only through the `PocketAdvisor.RefreshToken` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/api/sessions`), so the browser sends it to the session endpoints only, and the frontend must call them with `withCredentials: true`.
 
 ### Users
 
@@ -273,16 +290,25 @@ All endpoints are prefixed with `/api`. Authenticated endpoints require an `Auth
 | DELETE | `/api/transactions/{id}` | User | Delete a transaction and all its items |
 | DELETE | `/api/transactions/{transactionId}/items/{itemId}` | User | Remove a single item from a transaction (not allowed if it is the last item) |
 
+### Health
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/health` | None | Runs every registered health check, including database reachability (with a 3-second timeout); returns `200 Healthy` or `503 Unhealthy` |
+
+The health check endpoint is intended for infrastructure (the Docker Compose health check), not for the frontend, so it is not part of the Swagger document.
+
 ---
 
 ## 6. Authentication & Security
 
 ### Token lifecycle
 
-1. On **login**, the backend issues a short-lived JWT (15 minutes) and a long-lived refresh token (14 days).
-2. The refresh token is stored only as an HMACSHA256 hash in the `Tokens` table. The plain value is sent to the client once and never stored server-side.
-3. When the JWT expires, the Angular interceptor transparently calls `POST /api/sessions/refresh`. The old refresh token is deleted and a new one is issued (token rotation). If the refresh token is also expired or absent, the user is logged out.
-4. Password reset and email verification tokens follow the same hash-only storage pattern, each with its own HMAC secret to prevent cross-type forgery.
+1. On **login**, the backend issues a short-lived JWT (15 minutes), returned in the response body, and a long-lived refresh token (14 days), set as an `HttpOnly; Secure; SameSite=Strict` cookie scoped to `/api/sessions` and expiring together with the token.
+2. The refresh token is stored only as an HMACSHA256 hash in the `Tokens` table. The plain value is sent to the client once, in the cookie, and never stored server-side. The frontend keeps the JWT only in memory and never sees the refresh token, so an XSS payload can read neither from browser storage.
+3. When the application starts (including after a page reload), and whenever the JWT expires, the frontend calls `POST /api/sessions/refresh`. The old refresh token is deleted and a new one is issued in a new cookie (token rotation). If the refresh token is expired, unknown or absent, the endpoint returns `400` and clears the cookie, and the user is logged out.
+4. On **logout**, `POST /api/sessions/logout` deletes the refresh token from the database and clears the cookie. This has to happen on the server, because JavaScript cannot remove an `HttpOnly` cookie.
+5. Password reset and email verification tokens follow the same hash-only storage pattern, each with its own HMAC secret to prevent cross-type forgery.
 
 ### JWT claims
 
@@ -309,7 +335,7 @@ The anonymous authentication endpoints are protected by the ASP.NET Core rate li
 | Policy | Endpoints | Default limit |
 |---|---|---|
 | `PocketAdvisorAuthenticationRateLimiterPolicy` | `POST /api/sessions/login`, and every `/api/users` endpoint (register, verify-email, forgot-password, reset-password) | 5 requests / 60 s |
-| `PocketAdvisorRefreshRateLimiterPolicy` | `POST /api/sessions/refresh` | 30 requests / 60 s |
+| `PocketAdvisorRefreshRateLimiterPolicy` | `POST /api/sessions/refresh`, `POST /api/sessions/logout` | 30 requests / 60 s |
 
 The refresh endpoint is more permissive because the Angular interceptor calls it automatically whenever a JWT expires, so several users sharing a single NAT address would otherwise exhaust a strict limit through normal use. The limits are read from the `RateLimiting` section of `appsettings.json` at startup, where a missing or non-positive value aborts startup. The window is divided into six segments, and queueing is disabled so that excess requests are rejected immediately rather than delayed.
 
@@ -319,7 +345,7 @@ A rejected request receives `429 Too Many Requests` with an RFC 9457 `ProblemDet
 
 ### Secret management
 
-Sensitive values (JWT signing key, HMAC secrets for the three token types, Resend API key) are stored in an encrypted `secrets.bin` file managed by the SecureStore library, with the decryption key in a separate `secrets.key` file. The encrypted `secrets.bin` store is committed to source control, which is SecureStore's intended usage model. The `secrets.key` file is excluded via `.gitignore` (`*.key`) and must be shared only through a secure out-of-band channel. If the key is compromised, every secret in the store must be rotated.
+Sensitive values (JWT signing key, HMAC secrets for the three token types, Resend API key) are stored in an encrypted `secrets.bin` file managed by the SecureStore library, with the decryption key in a separate `secrets.key` file. The encrypted `secrets.bin` store is committed to source control, which is SecureStore's intended usage model. The `secrets.key` file is excluded via `.gitignore` (`*.key`) and must be shared only through a secure out-of-band channel. If the key is compromised, every secret in the store must be rotated. When the backend runs in Docker, neither file is part of the image: both are excluded from the build context by `.dockerignore` and mounted into the container at runtime as Compose secrets.
 
 ---
 
@@ -394,8 +420,12 @@ The API is designed to conform to REST principles:
 - Sensitive tokens (refresh, email verification, password reset) are stored only as HMAC hashes; the plain values are transmitted once and immediately discarded server-side.
 - All secrets (signing keys, HMAC keys, API keys) are stored in an encrypted file outside the application's configuration JSON.
 - JWTs have a short 15-minute expiry to limit the window of exposure if intercepted.
+- Neither token is persisted in browser storage: the JWT lives only in memory, and the refresh token is an `HttpOnly; Secure; SameSite=Strict` cookie scoped to `/api/sessions`. An injected script therefore cannot exfiltrate the long-lived refresh token, and `SameSite=Strict` keeps cross-site requests from using the cookie (CSRF).
 - CORS restricts the browser origins that can call the API.
+- The frontend container sends a Content-Security-Policy that only allows scripts from the application itself and jsDelivr (Chart.js), and network calls only to the application and the API (rendered into the nginx configuration at build time from the same environment file as the bundle, so the two cannot diverge), which limits what an injected script could load or where it could send data. It also sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (together with `frame-ancestors 'none'` against clickjacking), `Referrer-Policy: no-referrer` (the email verification and password reset links carry their tokens in the URL) and a restrictive `Permissions-Policy`.
+- Both application containers run as non-root users.
 - The anonymous authentication endpoints are rate limited per IP address, so credential brute-forcing, one-time-token guessing and password-reset email flooding are throttled before they reach the service layer.
+- Every pull request and every push to `main` or `dev` is scanned for committed secrets, and every built image is inventoried (SBOM) and scanned for known vulnerabilities; CRITICAL and HIGH findings block the pipeline unless a documented, expiring exception accepts them.
 
 ### Error handling
 
@@ -414,11 +444,17 @@ The API is designed to conform to REST principles:
 - The no-tracking default for EF Core queries avoids unnecessary object graph materialization, reducing memory pressure under load.
 - Lazy-loaded frontend modules keep the initial JavaScript payload small, improving time-to-interactive for first-time visitors.
 - Chart.js is loaded from a CDN rather than bundled, further reducing the application bundle size.
+- nginx compresses the text responses with gzip and serves the content-hashed bundle files with a one-year `immutable` cache, so returning visitors only download `index.html` and the files that changed in a new release.
 
 ### Developer experience
 
 - Automatic EF Core migrations are applied on startup, so the database schema is always in sync with the code after a deployment.
+- The whole application (database, API and frontend) can be started with a single `docker compose up -d --build --wait` command; `.env.example` documents every required setting.
 - In Development mode, a `DataSeeder` populates the database with realistic test data (two users, multiple accounts, categories, items, and 32 transactions) if no data exists, enabling immediate exploration without manual setup.
 - Swagger UI is available in the development environment for API exploration. Outside development neither the UI nor the generated `swagger.json` is served, so the API surface is not published in production.
 - Prettier enforces consistent code formatting across the frontend without developer configuration.
+- The frontend static checks are available as npm scripts (`format:check`, `lint`, `audit:prod`), so they run the same way locally and in CI.
 - Central package version management (`Directory.Packages.props`) ensures all backend projects use identical dependency versions.
+- Shared build settings in `Backend/Directory.Build.props` turn on the .NET analyzers, enforce the `.editorconfig` code style during the build, and enable NuGet lock files and vulnerability audit for every backend project, so a new project inherits the static checks automatically.
+- The Dockerfile lint (`hadolint`) runs from the repository root with a single `docker run` command and the shared `.hadolint.yaml`, so it needs no local installation and runs the same way locally and in CI.
+- The CI pipeline runs the same commands as the documented local checks, so a change that passes them locally also passes the static-check jobs. The security gate can be run and tested locally with Python alone, because it only uses the standard library.

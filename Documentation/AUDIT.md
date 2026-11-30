@@ -7,23 +7,6 @@ before the hardening sprint. Issues are grouped by severity and area.
 
 ---
 
-## Critical
-
-### JWT + refresh token stored in `localStorage`
-
-**File:** `Frontend/src/app/core/services/session.service.ts`
-
-Both the JWT access token and the refresh token are persisted in `localStorage`.
-`localStorage` is readable by any JavaScript running on the same origin, making both tokens
-trivially exfiltrable via an XSS payload. The risk is compounded by the fact that a stolen
-refresh token is valid for 14 days.
-
-**Recommendation:** Store the refresh token in an `HttpOnly; Secure; SameSite=Strict` cookie
-so JavaScript cannot read it. The access token can remain in memory (a reactive signal) and be
-refreshed silently on page load via the existing `SessionInterceptor` refresh flow.
-
----
-
 ## High
 
 ### User enumeration in `ForgotPasswordAsync`
@@ -36,19 +19,6 @@ email addresses by observing whether the response is a 404 or a success.
 
 **Recommendation:** Always return `200 OK` with a generic "if that email exists, a reset
 link has been sent" message, regardless of whether the user was found.
-
----
-
-### Email sending in controller layer
-
-**File:** `Backend/PocketAdvisor.WebApplication/Controllers/UserController.cs`
-
-`UserController` calls the Resend email API directly. Infrastructure concerns (sending email)
-belong in the service layer or a dedicated infrastructure service, not in the presentation
-layer. This violates the layered architecture used everywhere else in the project.
-
-**Recommendation:** Move email dispatch into `UserService` (or a dedicated `IEmailService`),
-keeping the controller responsible only for HTTP concerns.
 
 ---
 
@@ -84,19 +54,6 @@ ON "Categories" ("Name", "UserId") NULLS NOT DISTINCT;
 
 ---
 
-### `BaseService` uses the service locator antipattern
-
-**File:** `Backend/PocketAdvisor.Domain/Services/BaseService.cs`
-
-`BaseService` takes `IServiceProvider` and resolves dependencies by calling
-`GetRequiredService<T>()`. This hides dependencies, makes unit testing harder, and bypasses
-the DI container's lifetime validation.
-
-**Recommendation:** Replace `IServiceProvider` with explicit constructor parameters for
-each dependency.
-
----
-
 ### Cross-currency transfers not validated
 
 **File:** Transaction creation logic
@@ -120,30 +77,6 @@ address and issues a new token, with rate limiting to prevent abuse.
 ---
 
 ## Low
-
-### No production environment file in Angular
-
-**File:** `Frontend/src/environments/`
-
-`environment.ts` exists but `environment.prod.ts` does not. The API base URL is
-hardcoded to `http://localhost:5078/api`, so a production build silently targets localhost.
-
-**Recommendation:** Add `environment.prod.ts` with the production API URL and reference it
-in the Angular build configuration under `fileReplacements`.
-
----
-
-### SSR remnants in `package.json`
-
-**File:** `Frontend/package.json`
-
-A `serve:ssr` script is present, but `@angular/ssr` is not listed as a dependency and no
-SSR entry point exists. The script will always fail.
-
-**Recommendation:** Remove the `serve:ssr` script, or add `@angular/ssr` and configure it
-properly if SSR is actually intended.
-
----
 
 ### Zero automated tests
 

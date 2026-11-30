@@ -1,0 +1,6 @@
+{
+  "description": "Policy of the image security gate (.github/scripts/security_gate.py). Findings of the listed severities block the pipeline unless an exception covers exactly that vulnerability, package version and image. Every exception needs a reason, evidence, an owner, an approver, an expiry with a UTC offset and a review condition; it stops being valid at the expiry moment. See README section 5.3.",
+  "block_severities": ["CRITICAL", "HIGH"],
+  "max_db_age_hours": 24,
+  "exceptions": []
+}
