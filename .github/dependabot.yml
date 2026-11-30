@@ -51,6 +51,15 @@ updates:
         patterns: ["@angular/*", "@angular-devkit/*", "angular-eslint"]
       npm-minor-and-patch:
         update-types: [minor, patch]
+    # Angular major versions are upgraded by hand with `ng update`, which bumps every
+    # Angular package together and runs the code migrations. Dependabot cannot do that.
+    ignore:
+      - dependency-name: "@angular/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@angular-devkit/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "angular-eslint"
+        update-types: ["version-update:semver-major"]
 
   # Base images of the two Dockerfiles.
   - package-ecosystem: docker
