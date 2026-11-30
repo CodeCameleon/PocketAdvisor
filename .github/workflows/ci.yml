@@ -1,0 +1,293 @@
+name: ci
+
+# Phase 1 of the pipeline: static checks, Dockerfile lint, a single build of the
+# images, and the security scan of exactly those images. The unit and integration
+# test jobs are added once there are tests to run (see README section 5).
+
+# main is the release branch and dev is the working branch, so both are checked.
+# While a pull request from dev to main is open, a push to dev starts two runs on
+# purpose: the push run checks the head of dev, the pull request run checks the
+# merge commit of dev and main.
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+# Every job only reads the repository. No job uses secrets.
+permissions:
+  contents: read
+
+# A new push to a pull request or to dev cancels the older, now irrelevant run of
+# the same pull request or branch. Runs on main are never cancelled, so every
+# commit on main gets a full result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Stage 1: fast, independent checks of the source. They run in parallel.
+  # ---------------------------------------------------------------------------
+
+  backend-static:
+    name: Backend static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+          cache: true
+          cache-dependency-path: Backend/**/packages.lock.json
+      # The same commands as README section 2.6. The restore also runs the NuGet
+      # vulnerability audit, and every warning is an error (Directory.Build.props).
+      - name: Restore (locked)
+        run: dotnet restore --locked-mode
+      - name: Check code style
+        run: dotnet format --verify-no-changes --no-restore
+      - name: Build with analyzers
+        run: dotnet build --no-restore -c Release
+
+  frontend-static:
+    name: Frontend static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The same Node.js major version as the build stage of Frontend/Dockerfile.
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      # The same commands as README section 3.4.
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check formatting
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: Audit production dependencies
+        run: npm run audit:prod
+
+  dockerfile-lint:
+    name: Dockerfile lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The same pinned image and command as README section 4.
+      - name: hadolint
+        run: >-
+          docker run --rm -v "${PWD}:/repo:ro" -w /repo
+          hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e
+          /bin/hadolint Backend/Dockerfile Frontend/Dockerfile
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy
+        run: bash .github/scripts/install-trivy.sh
+      # Scans the checked-out files of this commit (not the Git history). Trivy masks
+      # the matched values in its output, so the log does not repeat a found secret.
+      - name: Scan the source for secrets
+        run: trivy fs --scanners secret --exit-code 1 --format table .
+
+  gate-tests:
+    name: Security gate unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # unittest exits with code 5 if it finds no tests, so an empty run fails too.
+      - name: Test the gate with synthetic reports
+        run: python -m unittest discover --start-directory .github/scripts --pattern 'test_*.py' --verbose
+
+  # ---------------------------------------------------------------------------
+  # Stage 2: build each image once. Every later job uses these exact archives.
+  # ---------------------------------------------------------------------------
+
+  build:
+    name: Build images
+    needs: [backend-static, frontend-static, dockerfile-lint, secret-scan, gate-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_VERSION: ${{ github.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the API image
+        run: >-
+          docker build --pull
+          --build-arg "APP_VERSION=${APP_VERSION}"
+          --tag "pocketadvisor-api:${APP_VERSION}"
+          Backend
+      - name: Build the web image
+        run: >-
+          docker build --pull
+          --build-arg "APP_VERSION=${APP_VERSION}"
+          --build-arg BUILD_CONFIGURATION=production
+          --tag "pocketadvisor-web:${APP_VERSION}"
+          Frontend
+      - name: Save the images with checksums and build information
+        run: |
+          mkdir dist
+          for image in pocketadvisor-api pocketadvisor-web; do
+            docker image save --output "dist/${image}.tar" "${image}:${APP_VERSION}"
+          done
+          (cd dist && sha256sum pocketadvisor-api.tar pocketadvisor-web.tar > SHA256SUMS)
+
+          jq --null-input \
+            --arg commit "${GITHUB_SHA}" \
+            --arg pr_head "${PR_HEAD_SHA}" \
+            --arg ref "${GITHUB_REF}" \
+            --arg event "${GITHUB_EVENT_NAME}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg built_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg api_id "$(bash .github/scripts/image-config-digest.sh dist/pocketadvisor-api.tar)" \
+            --arg web_id "$(bash .github/scripts/image-config-digest.sh dist/pocketadvisor-web.tar)" \
+            '{
+              commit: $commit,
+              pull_request_head: (if $pr_head == "" then null else $pr_head end),
+              ref: $ref,
+              event: $event,
+              run_id: $run_id,
+              run_attempt: $run_attempt,
+              built_at: $built_at,
+              images: {
+                "pocketadvisor-api": {tag: ("pocketadvisor-api:" + $commit), image_id: $api_id, archive: "pocketadvisor-api.tar"},
+                "pocketadvisor-web": {tag: ("pocketadvisor-web:" + $commit), image_id: $web_id, archive: "pocketadvisor-web.tar"}
+              }
+            }' > dist/build-info.json
+
+          cat dist/SHA256SUMS dist/build-info.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-images-${{ github.sha }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Stage 3: inventory and vulnerability scan of the built archives, then the
+  # security gate. Integration tests will run next to this job later.
+  # ---------------------------------------------------------------------------
+
+  image-scan:
+    name: Image scan (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # Both images are always scanned, so one blocked image does not hide the other's report.
+      fail-fast: false
+      matrix:
+        image: [pocketadvisor-api, pocketadvisor-web]
+    env:
+      IMAGE: ${{ matrix.image }}
+      REPORT_DIR: reports/${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-images-${{ github.sha }}
+          path: dist/
+      - name: Verify the archives and identify the image
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          image_id="$(bash .github/scripts/image-config-digest.sh "dist/${IMAGE}.tar")"
+          recorded_id="$(jq --raw-output --arg image "${IMAGE}" '.images[$image].image_id' dist/build-info.json)"
+          if [ "${image_id}" != "${recorded_id}" ]; then
+            echo "The archive holds ${image_id}, but the build recorded ${recorded_id}." >&2
+            exit 1
+          fi
+          echo "IMAGE_ID=${image_id}" >> "${GITHUB_ENV}"
+      - name: Install Trivy
+        run: bash .github/scripts/install-trivy.sh
+      # Two separate results: the inventory (SBOM) and the vulnerability report.
+      # The scan only collects findings (--exit-code 0); the decision is made by
+      # the gate below. A scanner failure, such as a database that cannot be
+      # downloaded, still fails this step.
+      - name: Inventory and vulnerability scan
+        run: |
+          mkdir -p "${REPORT_DIR}"
+          cache_dir="${RUNNER_TEMP}/trivy-cache"
+          archive="dist/${IMAGE}.tar"
+
+          trivy image --input "${archive}" --cache-dir "${cache_dir}" \
+            --format cyclonedx --output "${REPORT_DIR}/sbom.cdx.json"
+          trivy image --input "${archive}" --cache-dir "${cache_dir}" \
+            --scanners vuln --format json --exit-code 0 --output "${REPORT_DIR}/findings.json"
+          trivy version --cache-dir "${cache_dir}" --format json > "${REPORT_DIR}/scanner.json"
+
+          cp .github/security-policy.json "${REPORT_DIR}/policy.json"
+          jq --null-input \
+            --arg image "${IMAGE}" \
+            --arg image_id "${IMAGE_ID}" \
+            --arg archive_sha256 "$(grep " ${IMAGE}.tar\$" dist/SHA256SUMS | cut --delimiter=' ' --fields=1)" \
+            --arg commit "${GITHUB_SHA}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg scanned_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
+            '{image: $image, image_id: $image_id, archive_sha256: $archive_sha256, commit: $commit,
+              run_id: $run_id, run_attempt: $run_attempt, scanned_at: $scanned_at}' \
+            > "${REPORT_DIR}/scan-context.json"
+      # Exit codes: 0 PASS, 1 BLOCK, 2 ERROR. BLOCK and ERROR both fail the job.
+      - name: Security gate
+        run: >-
+          python .github/scripts/security_gate.py
+          --report "${REPORT_DIR}/findings.json"
+          --scanner "${REPORT_DIR}/scanner.json"
+          --policy .github/security-policy.json
+          --artifact "${IMAGE}"
+          --expected-target "dist/${IMAGE}.tar"
+          --expected-image-id "${IMAGE_ID}"
+          --decision "${REPORT_DIR}/decision.json"
+          --summary "${GITHUB_STEP_SUMMARY}"
+      # Kept for failed runs too, because that is when the reports are needed most.
+      # The upload does not change the result of the gate.
+      - name: Keep the reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-reports-${{ matrix.image }}-${{ github.sha }}
+          path: ${{ env.REPORT_DIR }}/
+          retention-days: 14
+          if-no-files-found: warn

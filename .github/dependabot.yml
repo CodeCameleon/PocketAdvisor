@@ -1,0 +1,71 @@
+# Dependabot opens pull requests for dependency updates, so the pinned versions
+# (action commit SHAs, NuGet and npm lock files, base image tags) do not go stale
+# silently. Every update still has to pass the full CI pipeline and a review.
+#
+# Dependabot reads this file from the default branch (main), but its pull
+# requests target dev, the working branch, so updates reach main through dev
+# together with the rest of the work.
+version: 2
+
+updates:
+  # GitHub Actions are pinned by full commit SHA; Dependabot updates the SHA and
+  # the version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Europe/Budapest
+    target-branch: dev
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Backend packages (Directory.Packages.props and the packages.lock.json files).
+  - package-ecosystem: nuget
+    directory: /Backend
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Europe/Budapest
+    target-branch: dev
+    groups:
+      # The ASP.NET Core and EF Core packages are released together.
+      microsoft:
+        patterns: ["Microsoft.*", "System.*"]
+        update-types: [minor, patch]
+      nuget-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Frontend packages (package.json and package-lock.json).
+  - package-ecosystem: npm
+    directory: /Frontend
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Europe/Budapest
+    target-branch: dev
+    groups:
+      # angular-eslint follows the Angular major version, so they move together.
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*", "angular-eslint"]
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images of the two Dockerfiles.
+  - package-ecosystem: docker
+    directories: [/Backend, /Frontend]
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Europe/Budapest
+    target-branch: dev
+
+  # The database image in docker-compose.yml.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Europe/Budapest
+    target-branch: dev
