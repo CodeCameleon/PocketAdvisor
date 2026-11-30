@@ -127,7 +127,7 @@ The data is kept in the `db_data` named volume. `docker compose down -v` would d
 
 ### 2.6 Static checks
 
-Run these from the `Backend/` directory. The planned CI pipeline will run the same commands, so a change that passes them locally will also pass its static-check stage. Every warning is treated as an error, so the build fails on any analyser or code style finding.
+Run these from the `Backend/` directory. The CI pipeline ([section 5](#5-continuous-integration)) runs the same commands, so a change that passes them locally also passes its backend static-check job. Every warning is treated as an error, so the build fails on any analyser or code style finding.
 
 ```bash
 dotnet restore --locked-mode
@@ -188,7 +188,7 @@ nginx serves every unknown path with `index.html`, so reloading a deep link such
 
 ### 3.4 Static checks
 
-Run these from the `Frontend/` directory. The planned CI pipeline will run the same commands, so a change that passes them locally will also pass its static-check stage.
+Run these from the `Frontend/` directory. The CI pipeline ([section 5](#5-continuous-integration)) runs the same commands, so a change that passes them locally also passes its frontend static-check job.
 
 ```bash
 npm ci
@@ -205,7 +205,7 @@ After adding, removing or updating a package, commit the updated `package-lock.j
 
 ## 4. Dockerfile linting
 
-Both Dockerfiles are checked with [hadolint](https://github.com/hadolint/hadolint), which lints the Dockerfile instructions and, through ShellCheck, the shell commands in the `RUN` steps. Run it from the root of the repository, because hadolint reads its configuration (`.hadolint.yaml`) from the directory it is started in. The planned CI pipeline will run the same command, so a change that passes it locally will also pass its Dockerfile lint stage.
+Both Dockerfiles are checked with [hadolint](https://github.com/hadolint/hadolint), which lints the Dockerfile instructions and, through ShellCheck, the shell commands in the `RUN` steps. Run it from the root of the repository, because hadolint reads its configuration (`.hadolint.yaml`) from the directory it is started in. The CI pipeline ([section 5](#5-continuous-integration)) runs the same command, so a change that passes it locally also passes its Dockerfile lint job.
 
 ```bash
 docker run --rm -v "${PWD}:/repo:ro" -w /repo hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e /bin/hadolint Backend/Dockerfile Frontend/Dockerfile
@@ -220,3 +220,112 @@ The command works the same in Bash and PowerShell. The repository is mounted rea
 - `label-schema` with `strict-labels` requires every final image to have the `org.opencontainers.image.title`, `version` and `source` labels, and rejects any other label.
 
 If a finding has to be accepted rather than fixed, put an inline `# hadolint ignore=<rule>` on the line before the instruction, together with a comment that gives the reason. Do not turn the rule off for the whole repository in `.hadolint.yaml`.
+
+---
+
+## 5. Continuous integration
+
+The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository and no job uses secrets. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
+
+### 5.1 Jobs
+
+```
+backend-static  ─┐
+frontend-static ─┤
+dockerfile-lint ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
+secret-scan     ─┤
+gate-tests      ─┘
+```
+
+| Job | What it checks | Local equivalent |
+|---|---|---|
+| `backend-static` | Locked restore with the NuGet vulnerability audit, code style, and the build with the .NET analyzers. Every warning is an error. | [2.6](#26-static-checks) |
+| `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
+| `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
+| `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
+| `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
+| `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
+| `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
+
+The first five jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan only starts when the build has passed. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+
+The pipeline has no unit or integration test jobs yet, because there are no tests to run: a test job that finds no tests proves nothing. They will be added together with the first tests. Until then, a green run means that the source passed the static checks, that the images could be built, and that the security gate passed for the built images. It says nothing yet about whether the application behaves correctly.
+
+### 5.2 Build once, scan the same artifact
+
+The `build` job builds the API and the web image once, with the commit SHA as `APP_VERSION`. For a pull request this commit is the merge of the pull request into its target branch that GitHub creates for the run, so the merged state is what gets checked. `build-info.json` records it together with the head commit of the pull request.
+
+Both images are saved with `docker image save` and uploaded as the `candidate-images-<commit>` artifact for 7 days, together with:
+
+- `SHA256SUMS`, the SHA-256 of each archive,
+- `build-info.json`, with the commit, the pull request head, the ref, the event, the run, the tags and the image ID of each image.
+
+The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the build recorded. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and, later, the integration tests have to look at exactly these archives.
+
+The identifiers refer to different things and are not expected to be equal: the commit SHA identifies the source, the tag is a movable name, the image ID is the digest of the image configuration, and the archive checksum covers the bytes of one `.tar` file. The checksum shows that the archive did not change between the jobs of the run; it does not prove who made it.
+
+### 5.3 Image scan and security gate
+
+The scanner is [Trivy](https://trivy.dev), pinned to one version in `.github/scripts/install-trivy.sh`. The script only installs the downloaded release if its SHA-256 matches the digest stored in the script. To update Trivy, change the version and the digest in the same commit.
+
+For each image the job produces these files, uploaded as the `security-reports-<image>-<commit>` artifact for 14 days, also when the job fails:
+
+| File | Content |
+|---|---|
+| `sbom.cdx.json` | The inventory (SBOM) of the image in CycloneDX format. |
+| `findings.json` | The vulnerability report. Trivy only collects the findings here; it does not decide. |
+| `scanner.json` | The Trivy version and the timestamps of the vulnerability database it used. |
+| `scan-context.json` | The image, its image ID, the archive checksum, the commit, the run and the scan time. |
+| `policy.json` | A copy of the policy the decision was made with. |
+| `decision.json` | The decision of the gate, with the blocking and accepted findings. |
+
+The decision is made by `.github/scripts/security_gate.py`, which applies `.github/security-policy.json`. The decision also appears in the summary of the workflow run.
+
+| Decision | Exit code | Meaning | What to do |
+|---|---|---|---|
+| PASS | 0 | The report is complete, and no finding blocks under the policy. | Nothing. |
+| BLOCK | 1 | The report is complete, and at least one finding blocks. | Fix it (usually by updating the base image or a package), or record a justified exception. |
+| ERROR | 2 | No trustworthy decision is possible: the report is missing, incomplete or about another image, the vulnerability database is missing or older than the policy allows, or the policy or an exception is invalid or expired. | Fix the cause. An incomplete scan is never treated as a clean one. |
+
+The current policy:
+
+- **CRITICAL** and **HIGH** findings block, including findings for which no fixed version exists yet: a missing fix does not make the finding harmless. MEDIUM, LOW and UNKNOWN findings are listed in the reports but do not block.
+- The vulnerability database may be at most 24 hours old.
+
+If a blocking finding cannot be fixed right away, it can be accepted with an exception in `.github/security-policy.json`. An exception covers exactly one vulnerability of one package version in one image, and every field is required:
+
+```json
+{
+  "artifact": "pocketadvisor-api",
+  "vulnerability_id": "CVE-2026-12345",
+  "package": "libexample",
+  "installed_version": "1.2.3-1",
+  "reason": "Why the risk is acceptable for now.",
+  "evidence": "The fact this is based on, e.g. the affected function is never called (link to the code or issue).",
+  "owner": "Who follows it up",
+  "approved_by": "Who accepted the risk",
+  "expires_at": "2027-01-31T23:59:59+01:00",
+  "review_condition": "When to look at it again, e.g. when the base image ships a fixed version."
+}
+```
+
+- There are no wildcards. A different package version, for example after a base image update, is a new finding that needs its own decision.
+- `expires_at` must have a UTC offset. The exception is valid until that moment; from that moment on, the gate reports an ERROR until the exception is renewed after a new review, or removed.
+- An exception that no longer matches any finding is reported as a warning, so it can be removed.
+- Add an exception in its own pull request, so the decision is reviewed and stays visible in the history. The finding is not hidden: it stays in the reports and the summary as accepted.
+
+The `gate-tests` job tests the gate logic with synthetic reports: a clean report passes, a blocking finding blocks, and an expired exception, a missing database, a report about another image and a malformed report all end in ERROR. These tests show that the gate reacts correctly to known inputs; they say nothing about the vulnerabilities of the real images, which only the live scan can show.
+
+### 5.4 Secret scan
+
+The `secret-scan` job runs the Trivy secret scanner on the files of the checked-out commit and fails if it finds a secret, such as an API key or a private key. Trivy masks the matched values in its output, so the log does not repeat them. The encrypted `secrets.bin` is not a finding; `secrets.key` and `.env` must never be committed (see [2.2](#22-obtain-the-key-file-existing-store)).
+
+The scan only covers the current files, not the Git history. If a real secret is ever found, first revoke or rotate it at the service that issued it, then remove it from the repository. Deleting it in a new commit, or even rewriting the history, does not invalidate a secret that was already pushed.
+
+### 5.5 Dependency updates
+
+`.github/dependabot.yml` makes Dependabot check every day at 06:00 (Budapest time) and open a pull request for new versions of the pinned GitHub Actions, the NuGet and npm packages, the base images of the two Dockerfiles and the database image in `docker-compose.yml`. Related packages are grouped, for example Angular together with angular-eslint. Dependabot reads this file from the default branch (`main`), so it only takes effect once the file is on `main`. Its pull requests target `dev`, the working branch, so the updates reach `main` together with the rest of the work. These pull requests go through the same pipeline and review as any other change.
+
+### 5.6 Required checks
+
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Frontend static checks`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.
