@@ -21,7 +21,7 @@ RUN npx ng build --configuration $BUILD_CONFIGURATION \
 # Runtime stage: only nginx and the built static files.
 # Node.js, node_modules and the source code are left behind.
 # -----------------------------------------------------------------------------
-FROM nginxinc/nginx-unprivileged:1.30-alpine AS runtime
+FROM nginx/nginx-unprivileged:1.30-alpine-slim AS runtime
 
 ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor Web" \
