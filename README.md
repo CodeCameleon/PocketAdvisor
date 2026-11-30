@@ -1,5 +1,8 @@
 # PocketAdvisor
 
+[![CI on main](https://img.shields.io/github/actions/workflow/status/CodeCameleon/PocketAdvisor/ci.yml?branch=main&event=push&label=CI%20%C2%B7%20main&logo=github)](https://github.com/CodeCameleon/PocketAdvisor/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+[![CI on dev](https://img.shields.io/github/actions/workflow/status/CodeCameleon/PocketAdvisor/ci.yml?branch=dev&event=push&label=CI%20%C2%B7%20dev&logo=github)](https://github.com/CodeCameleon/PocketAdvisor/actions/workflows/ci.yml?query=branch%3Adev+event%3Apush)
+
 A personal finance management web app for tracking income, expenses, and transfers across multiple accounts.
 
 ## Prerequisites
@@ -226,6 +229,8 @@ If a finding has to be accepted rather than fixed, put an inline `# hadolint ign
 ## 5. Continuous integration
 
 The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository and no job uses secrets. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
+
+The two badges at the top of this README show the result of the latest run for a push to `main` and to `dev`, with the branch name in the label. GitHub's own badge always shows the workflow name and cannot be labelled, so the badges are rendered by [shields.io](https://shields.io), which reads the status of the same runs. They only count push runs: a pull request run is about the merge of the pull request, not about the branch itself, and GitHub would otherwise also count the run of a pull request from `dev` under `dev`.
 
 ### 5.1 Jobs
 
