@@ -3,10 +3,9 @@
 <mat-dialog-content>
   <p class="dialog-body">
     Are you sure you want to delete the transaction from
-    <strong>{{ occurredAt | date: 'MMM d, y' }}</strong
-    >? This will permanently remove the transaction and all
-    {{ itemCount === 1 ? 'its item' : 'its ' + itemCount + ' items' }}. This action cannot be
-    undone.
+    <strong>{{ occurredAt | date: 'MMM d, y' }}</strong>? This will permanently remove the
+    transaction and all {{ itemCount === 1 ? 'its item' : 'its ' + itemCount + ' items' }}. This
+    action cannot be undone.
   </p>
 
   @if (errorMessage()) {
