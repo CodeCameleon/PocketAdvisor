@@ -35,9 +35,9 @@ The application supports two user roles:
 
 | Concern | Choice | Reasoning |
 |---|---|---|
-| Runtime | **.NET 10 (ASP.NET Core)** | .NET's mature async model, first-class dependency injection, and strongly-typed configuration make it well-suited for building REST APIs. .NET 10 is the latest LTS-aligned release. |
+| Runtime | **.NET 11 (ASP.NET Core)** | .NET's mature async model, first-class dependency injection, and strongly-typed configuration make it well-suited for building REST APIs. .NET 11 is the latest release. |
 | Language | **C# 13** | Strongly typed, with modern features (records, required members, pattern matching) that improve clarity and reduce bugs. |
-| ORM | **Entity Framework Core 10 (EF Core)** | Code-first migrations, LINQ-based queries, and change tracking remove the need to write raw SQL for standard CRUD, while still allowing raw queries when needed. |
+| ORM | **Entity Framework Core 11 (EF Core)** | Code-first migrations, LINQ-based queries, and change tracking remove the need to write raw SQL for standard CRUD, while still allowing raw queries when needed. |
 | Database provider | **Npgsql for EF Core** | The official, well-maintained PostgreSQL driver for EF Core; chosen because the database is PostgreSQL. |
 | Validation | **FluentValidation 12** | Declarative, chainable validators that live in dedicated classes, keeping controllers and services clean. Integrates seamlessly with ASP.NET Core's dependency injection and `ValidationProblemDetails` error format. |
 | Result handling | **FluentResults 4** | A functional-style `Result<T>` / `Result` wrapper that avoids exception-driven control flow for expected business errors (not-found, conflict, invalid input). Errors carry structured metadata so controllers can map them to the correct HTTP status code without conditional logic scattered across the codebase. |
