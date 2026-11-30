@@ -34,7 +34,7 @@ RUN dotnet publish PocketAdvisor.WebApplication/PocketAdvisor.WebApplication.csp
 # Runtime stage: only the ASP.NET Core runtime and the published output.
 # The SDK, the source code and the intermediate build files are left behind.
 # -----------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 
 ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor API" \
