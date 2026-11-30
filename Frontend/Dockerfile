@@ -5,7 +5,7 @@
 # The output is static HTML, JavaScript and CSS, which does not depend on the
 # CPU architecture, so this stage always runs natively on the build machine.
 # -----------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:24-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine AS build
 WORKDIR /src
 
 COPY package.json package-lock.json ./
