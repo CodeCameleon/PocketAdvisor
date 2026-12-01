@@ -29,6 +29,15 @@ LABEL org.opencontainers.image.title="PocketAdvisor Web" \
       org.opencontainers.image.source="https://github.com/CodeCameleon/PocketAdvisor"
 ENV APP_VERSION=$APP_VERSION
 
+# The base image can lag behind the security fixes of Alpine, so the OpenSSL libraries
+# are upgraded to the newest release in the Alpine repository. This is needed for
+# CVE-2026-124709 (fixed in 3.5.9-r2) and can be removed once the base image ships the
+# fix. The upgrade needs root, then the image switches back to the unprivileged user
+# (UID 101) of the base image.
+USER root
+RUN apk upgrade --no-cache libcrypto3 libssl3
+USER 101
+
 # Rendered in the build stage with the API URL of the bundle (see nginx/render-config.mjs).
 COPY --from=build /src/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist/PocketAdvisor.Client/browser /usr/share/nginx/html
