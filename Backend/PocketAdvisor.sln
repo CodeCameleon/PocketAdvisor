@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.Responses", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.WebApplication", "PocketAdvisor.WebApplication\PocketAdvisor.WebApplication.csproj", "{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.UnitTests", "PocketAdvisor.UnitTests\PocketAdvisor.UnitTests.csproj", "{07FF00DB-2E46-44DE-8657-71DED1D880DD}"
+EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "GitHub", "GitHub", "{A629A416-957C-4CEA-A6E6-85ED31ED804A}"
 	ProjectSection(SolutionItems) = preProject
 		..\.github\dependabot.yml = ..\.github\dependabot.yml
@@ -82,6 +84,10 @@ Global
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5D17E4B3-522D-4CD1-84FD-5F9D4E09C99C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{0253EDD4-8C9D-484C-8FCD-4A535BA5C647} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}

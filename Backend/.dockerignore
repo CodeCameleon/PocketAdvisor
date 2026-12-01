@@ -21,6 +21,9 @@
 # Docker Environments
 **/.env
 
+# Tests are not part of the image
+PocketAdvisor.UnitTests/
+
 # Docker files
 Dockerfile
 .dockerignore
