@@ -1,8 +1,8 @@
 name: ci
 
-# Phase 1 of the pipeline: static checks, Dockerfile lint, a single build of the
-# images, and the security scan of exactly those images. The unit and integration
-# test jobs are added once there are tests to run (see README section 5).
+# Phase 1 of the pipeline: static checks, the backend unit tests, Dockerfile lint,
+# a single build of the images, and the security scan of exactly those images. The
+# integration test job is added once there are integration tests (see README section 5).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
@@ -58,6 +58,42 @@ jobs:
         run: dotnet format --verify-no-changes --no-restore
       - name: Build with analyzers
         run: dotnet build --no-restore -c Release
+
+  backend-unit-tests:
+    name: Backend unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+          cache: true
+          cache-dependency-path: Backend/**/packages.lock.json
+      - name: Restore (locked)
+        run: dotnet restore --locked-mode
+      # The same command as README section 2.7. A run that discovers no tests fails,
+      # because an empty test run proves nothing.
+      - name: Run the unit tests
+        run: >-
+          dotnet test --no-restore -c Release
+          --logger "trx;LogFileName=unit-tests.trx"
+          --results-directory TestResults
+          -- RunConfiguration.TreatNoTestsAsError=true
+      # Kept for failed runs too, so the failing tests can be read without a rerun.
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-unit-test-results-${{ github.sha }}
+          path: Backend/TestResults/
+          retention-days: 14
+          if-no-files-found: warn
 
   frontend-static:
     name: Frontend static checks
@@ -137,7 +173,7 @@ jobs:
 
   build:
     name: Build images
-    needs: [backend-static, frontend-static, dockerfile-lint, secret-scan, gate-tests]
+    needs: [backend-static, backend-unit-tests, frontend-static, dockerfile-lint, secret-scan, gate-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
