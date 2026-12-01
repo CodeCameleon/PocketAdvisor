@@ -140,6 +140,25 @@ dotnet build --no-restore -c Release
 
 `dotnet format` without `--verify-no-changes` fixes the findings it can. After adding, removing or updating a package in `Directory.Packages.props`, run a plain `dotnet restore` to update the lock files and commit them together with the change.
 
+### 2.7 Unit tests
+
+The unit tests are in the `PocketAdvisor.UnitTests` project and use [NUnit](https://nunit.org) and [Moq](https://github.com/devlooped/moq). Run them from the `Backend/` directory. They need neither the database nor the secrets, so they run without the setup of 2.1–2.3. The CI pipeline ([section 5](#5-continuous-integration)) runs the same command.
+
+```bash
+dotnet test -c Release -- RunConfiguration.TreatNoTestsAsError=true
+```
+
+`TreatNoTestsAsError` makes the run fail if no test is found, because a run without tests proves nothing. Check the number of tests in the summary as well: a passing run with far fewer tests than expected means that tests were not discovered.
+
+| Folder | What it tests |
+|---|---|
+| `Entities`, `Enums` | The `Quantity` value object and the unit and currency extensions: unit conversion, comparison and equality across units. |
+| `Requests` | Every request validator, with normal, boundary and invalid values (for example names of 100 and 101 characters, tokens of 43, 44 and 45 characters). |
+| `Services` | The business rules of the services: ownership checks between users, name uniqueness, the merging of personal categories into a global one, the transaction rules, and the whole token lifecycle of registration, email verification, login, refresh, logout and password reset. |
+| `Web` | The mapping of service errors to HTTP status codes in `BaseController`, and that `ExceptionHandlingMiddleware` hides exception details outside Development. |
+
+The services are tested without a database. `Fakes/` holds in-memory repositories that evaluate the same predicates as the real ones, and a transaction manager that records whether a service began, saved and committed a transaction. Validators, the password hasher and the token handling are the real implementations; only the email client is mocked. These tests therefore do not cover the database itself: the EF Core mapping, the unique indexes, the delete behaviours and the SQL translation of the queries are left to the integration tests.
+
 ---
 
 ## 3. Frontend
@@ -235,16 +254,18 @@ The two badges at the top of this README show the result of the latest run for a
 ### 5.1 Jobs
 
 ```
-backend-static  ─┐
-frontend-static ─┤
-dockerfile-lint ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
-secret-scan     ─┤
-gate-tests      ─┘
+backend-static     ─┐
+backend-unit-tests ─┤
+frontend-static    ─┤
+dockerfile-lint    ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
+secret-scan        ─┤
+gate-tests         ─┘
 ```
 
 | Job | What it checks | Local equivalent |
 |---|---|---|
 | `backend-static` | Locked restore with the NuGet vulnerability audit, code style, and the build with the .NET analyzers. Every warning is an error. | [2.6](#26-static-checks) |
+| `backend-unit-tests` | The business rules of the backend without a database: the request validators, the services, the error mapping of the controllers and the exception middleware. A run that finds no tests fails. | [2.7](#27-unit-tests) |
 | `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
 | `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
@@ -252,9 +273,11 @@ gate-tests      ─┘
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
 
-The first five jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan only starts when the build has passed. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first six jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan only starts when the build has passed. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
-The pipeline has no unit or integration test jobs yet, because there are no tests to run: a test job that finds no tests proves nothing. They will be added together with the first tests. Until then, a green run means that the source passed the static checks, that the images could be built, and that the security gate passed for the built images. It says nothing yet about whether the application behaves correctly.
+The `backend-unit-tests` job keeps the test results as the `backend-unit-test-results-<commit>` artifact for 14 days, also when the job fails, so a failing test can be read without running the pipeline again.
+
+The pipeline has no integration test job yet, because there are no integration tests to run: a test job that finds no tests proves nothing. It will be added together with the first integration tests. Until then, a green run means that the source passed the static checks, that the backend unit tests passed, that the images could be built, and that the security gate passed for the built images. The unit tests check the business rules of the backend in isolation; they say nothing about the database, the HTTP pipeline or the frontend.
 
 ### 5.2 Build once, scan the same artifact
 
@@ -333,4 +356,4 @@ The scan only covers the current files, not the Git history. If a real secret is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Frontend static checks`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.
