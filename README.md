@@ -8,7 +8,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 ## Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
-- [Node.js 20+ and npm 11+](https://nodejs.org)
+- [Node.js 26 and npm 11+](https://nodejs.org) (the version is in `Frontend/.nvmrc`, so `nvm use` or `fnm use` in `Frontend/` picks it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
 
 ---
@@ -223,6 +223,27 @@ npm run audit:prod
 
 After adding, removing or updating a package, commit the updated `package-lock.json` together with `package.json`, because `npm ci` installs exactly the locked versions and fails if the two files disagree.
 
+### 3.5 Unit tests
+
+The unit tests are the `*.spec.ts` files next to the code they test. They run with [Vitest](https://vitest.dev) through Angular's `ng test` builder, in Node.js with `jsdom` instead of a real browser. They need neither the backend nor the database. Run them from the `Frontend/` directory:
+
+```bash
+npm test -- --watch=false
+```
+
+Without `--watch=false` the tests run again on every change. The CI pipeline ([section 5](#5-continuous-integration)) runs `npm run test:ci`, which runs the same tests and also writes a JUnit report to `TestResults/unit-tests.xml`. `ng test` fails if it finds no spec file, because a run without tests proves nothing. Check the number of tests in the summary as well: a passing run with far fewer tests than expected means that tests were not discovered.
+
+| Folder | What it tests |
+|---|---|
+| `core/services` | Every API service sends the right method, URL, body and query parameters. `SessionService`: login, logout and the refresh of the session, including that concurrent callers share a single refresh request, because the refresh token can only be used once. `ApiErrorService`: the mapping of the backend validation errors onto the form fields, including indexed paths such as `Items[1].TotalPrice`. |
+| `core/interceptors` | The JWT is added to every request except the session endpoints. On 401 the session is refreshed once and the request is retried. If the refresh fails, the session ends and the login page opens. |
+| `core/guards` | The redirects of `authGuard`, `noAuthGuard` and `adminGuard`, with the real `SessionService`, including a JWT that cannot be decoded. |
+| `core/utils` | Reading the JWT payload: base64url with `-` and `_`, missing padding, UTF-8 claims and malformed tokens, and every supported form of the role claim. |
+| `core/enums` | Every unit has a unique label and lies in the number range of a unit category, which the transaction dialog relies on. |
+| Components | For the pages and the dialogs: what they load and show, what they send to the services, how they handle backend errors, which dialog result reloads a list, and the calculations of the transaction and item pages (amounts, totals, units per item, the chart data per day). |
+
+The tests replace the services of a component with test doubles (`vi.fn()`). The service tests use Angular's `HttpTestingController` instead of a server. Shared helpers are in `src/testing/`. Neither the spec files nor the helpers are part of the production build (`tsconfig.app.json`) or of the Docker build context (`.dockerignore`). These are unit tests, so they do not check the real backend contract or the behaviour in a real browser. Those are left to the integration and end-to-end tests.
+
 ---
 
 ## 4. Dockerfile linting
@@ -254,19 +275,21 @@ The two badges at the top of this README show the result of the latest run for a
 ### 5.1 Jobs
 
 ```
-backend-static     ─┐
-backend-unit-tests ─┤
-frontend-static    ─┤
-dockerfile-lint    ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
-secret-scan        ─┤
-gate-tests         ─┘
+backend-static      ─┐
+backend-unit-tests  ─┤
+frontend-static     ─┤
+frontend-unit-tests ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
+dockerfile-lint     ─┤
+secret-scan         ─┤
+gate-tests          ─┘
 ```
 
 | Job | What it checks | Local equivalent |
 |---|---|---|
 | `backend-static` | Locked restore with the NuGet vulnerability audit, code style, and the build with the .NET analyzers. Every warning is an error. | [2.6](#26-static-checks) |
 | `backend-unit-tests` | The business rules of the backend without a database: the request validators, the services, the error mapping of the controllers and the exception middleware. A run that finds no tests fails. | [2.7](#27-unit-tests) |
-| `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
+| `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js version of `Frontend/.nvmrc`, which is the major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
+| `frontend-unit-tests` | The services, the session interceptor, the route guards and the logic of the components, without a backend or a browser. A run that finds no tests fails. | [3.5](#35-unit-tests) |
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
 | `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
 | `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
@@ -275,7 +298,7 @@ gate-tests         ─┘
 
 The first six jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan only starts when the build has passed. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
-The `backend-unit-tests` job keeps the test results as the `backend-unit-test-results-<commit>` artifact for 14 days, also when the job fails, so a failing test can be read without running the pipeline again.
+The `backend-unit-tests` and `frontend-unit-tests` jobs keep the test results as the `backend-unit-test-results-<commit>` and `frontend-unit-test-results-<commit>` artifacts for 14 days, also when the job fails, so a failing test can be read without running the pipeline again.
 
 The pipeline has no integration test job yet, because there are no integration tests to run: a test job that finds no tests proves nothing. It will be added together with the first integration tests. Until then, a green run means that the source passed the static checks, that the backend unit tests passed, that the images could be built, and that the security gate passed for the built images. The unit tests check the business rules of the backend in isolation; they say nothing about the database, the HTTP pipeline or the frontend.
 
@@ -356,4 +379,4 @@ The scan only covers the current files, not the Git history. If a real secret is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.

@@ -1,4 +1,4 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatButtonModule } from '@angular/material/button';
@@ -18,29 +18,7 @@ export class Navbar {
 
   readonly isLoggedIn = this.sessionService.isLoggedIn;
 
-  readonly isAdmin = computed(() => {
-    const jwt = this.sessionService.getJwt();
-
-    if (!jwt) {
-      return false;
-    }
-
-    try {
-      const payload = JSON.parse(atob(jwt.split('.')[1]));
-      const role: unknown =
-        payload['role'] ??
-        payload['roles'] ??
-        payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role'];
-
-      if (Array.isArray(role)) {
-        return role.includes('Administrator');
-      }
-
-      return role === 'Administrator';
-    } catch {
-      return false;
-    }
-  });
+  readonly isAdmin = this.sessionService.isAdmin;
 
   logout(): void {
     this.sessionService.logout().subscribe(() => this.router.navigate(['/auth/login']));

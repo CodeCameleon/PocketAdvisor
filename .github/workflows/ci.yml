@@ -1,6 +1,6 @@
 name: ci
 
-# Phase 1 of the pipeline: static checks, the backend unit tests, Dockerfile lint,
+# Phase 1 of the pipeline: static checks, the backend and frontend unit tests, Dockerfile lint,
 # a single build of the images, and the security scan of exactly those images. The
 # integration test job is added once there are integration tests (see README section 5).
 
@@ -108,8 +108,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # The same Node.js major version as the build stage of Frontend/Dockerfile.
-          node-version: '24'
+          # Frontend/.nvmrc holds the Node.js major version of the build stage of
+          # Frontend/Dockerfile, so CI, local development and the image use the same one.
+          node-version-file: Frontend/.nvmrc
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
       # The same commands as README section 3.4.
@@ -121,6 +122,38 @@ jobs:
         run: npm run lint
       - name: Audit production dependencies
         run: npm run audit:prod
+
+  frontend-unit-tests:
+    name: Frontend unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: Frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      # The same command as README section 3.5. ng test fails if it finds no spec
+      # files, because an empty test run proves nothing.
+      - name: Run the unit tests
+        run: npm run test:ci
+      # Kept for failed runs too, so the failing tests can be read without a rerun.
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-unit-test-results-${{ github.sha }}
+          path: Frontend/TestResults/
+          retention-days: 14
+          if-no-files-found: warn
 
   dockerfile-lint:
     name: Dockerfile lint
@@ -173,7 +206,7 @@ jobs:
 
   build:
     name: Build images
-    needs: [backend-static, backend-unit-tests, frontend-static, dockerfile-lint, secret-scan, gate-tests]
+    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, gate-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

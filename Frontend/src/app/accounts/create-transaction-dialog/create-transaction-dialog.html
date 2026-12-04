@@ -51,14 +51,16 @@
         <mat-label>Type</mat-label>
 
         <mat-select formControlName="type">
-          <mat-option value="expense"> Expense (money out) </mat-option>
+          <mat-option [value]="expense"> Expense (money out) </mat-option>
 
-          <mat-option value="income"> Income (money in) </mat-option>
+          <mat-option [value]="income"> Income (money in) </mat-option>
 
-          @if (otherAccounts.length > 0) {
+          @if (transferOptions.length > 0) {
             <mat-optgroup label="Transfer to">
-              @for (account of otherAccounts; track account.id) {
-                <mat-option [value]="account.id"> {{ account.name }} (transfer) </mat-option>
+              @for (option of transferOptions; track option.account.id) {
+                <mat-option [value]="option.type">
+                  {{ option.account.name }} (transfer)
+                </mat-option>
               }
             </mat-optgroup>
           }

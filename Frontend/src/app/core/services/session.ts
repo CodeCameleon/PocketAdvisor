@@ -4,6 +4,7 @@ import { catchError, finalize, map, Observable, of, shareReplay, tap } from 'rxj
 
 import { LoginRequest } from '../models/login-request';
 import { LoginResponse } from '../models/login-response';
+import { hasRole } from '../utils/jwt';
 import { environment } from '../../../environments/environment';
 
 @Injectable({
@@ -20,6 +21,9 @@ export class SessionService {
 
   /** Signal that is true when a JWT is currently held in memory. */
   readonly isLoggedIn = computed(() => this._jwt() !== null);
+
+  /** Signal that is true when the JWT held in memory grants the Administrator role. */
+  readonly isAdmin = computed(() => hasRole(this._jwt(), 'Administrator'));
 
   /** Restores the session from the refresh token cookie, if there is a valid one. Never fails. */
   restore(): Observable<void> {

@@ -5,7 +5,12 @@
 dist/
 out-tsc/
 coverage/
+TestResults/
 .angular/
+
+# Unit tests: the image only needs the application code
+src/**/*.spec.ts
+src/testing/
 
 # JetBrains
 **/.idea/
