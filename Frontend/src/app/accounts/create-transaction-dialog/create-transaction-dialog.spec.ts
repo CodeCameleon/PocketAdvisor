@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ describe('CreateTransactionDialog', () => {
   };
 
   let component: CreateTransactionDialog;
+  let fixture: ComponentFixture<CreateTransactionDialog>;
   let dialogRef: ReturnType<typeof createDialogRefMock>;
   const transactionService = { createTransaction: vi.fn() };
   const categoryService = { getCategories: vi.fn() };
@@ -42,7 +43,7 @@ describe('CreateTransactionDialog', () => {
         { provide: ItemService, useValue: itemService },
       ],
     });
-    const fixture = TestBed.createComponent(CreateTransactionDialog);
+    fixture = TestBed.createComponent(CreateTransactionDialog);
     fixture.detectChanges();
     component = fixture.componentInstance;
   }
@@ -99,7 +100,9 @@ describe('CreateTransactionDialog', () => {
 
     it('starts as an expense of today, in local time, with one empty row', () => {
       expect(component.form.controls.occurredAt.value).toBe('2026-03-05');
-      expect(component.form.controls.type.value).toBe('expense');
+      expect(component.form.controls.type.value).toEqual({ kind: 'expense' });
+      // mat-select compares by reference, so the default must be the expense option itself.
+      expect(component.form.controls.type.value).toBe(component.expense);
       expect(component.itemsArray.length).toBe(1);
       expect(row(0).getRawValue()).toEqual({
         itemId: '',
@@ -109,8 +112,19 @@ describe('CreateTransactionDialog', () => {
       });
     });
 
-    it('offers only the other accounts as transfer targets', () => {
-      expect(component.otherAccounts).toEqual([otherAccount]);
+    it('shows the default type as selected in the type select', async () => {
+      // mat-select picks the option that matches its value once the options exist.
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const typeSelect = (fixture.nativeElement as HTMLElement).querySelectorAll('mat-select')[1];
+
+      expect(typeSelect.textContent).toContain('Expense (money out)');
+    });
+
+    it('offers a transfer to each of the other accounts', () => {
+      expect(component.transferOptions).toEqual([
+        { account: otherAccount, type: { kind: 'transfer', toAccountId: 'a2' } },
+      ]);
     });
 
     it('adds rows and removes them, but always keeps one', () => {
@@ -207,7 +221,7 @@ describe('CreateTransactionDialog', () => {
     });
 
     it('sends an income to the current account', () => {
-      component.form.controls.type.setValue('income');
+      component.form.controls.type.setValue(component.income);
 
       component.onSubmit();
 
@@ -216,8 +230,7 @@ describe('CreateTransactionDialog', () => {
     });
 
     it('sends a transfer from the current account to the selected account', () => {
-      // The type select holds the id of the target account for a transfer.
-      component.form.controls.type.setValue('a2' as 'expense');
+      component.form.controls.type.setValue(component.transferOptions[0].type);
 
       component.onSubmit();
 

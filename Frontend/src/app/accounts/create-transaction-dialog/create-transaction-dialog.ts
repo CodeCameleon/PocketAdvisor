@@ -23,10 +23,30 @@ export interface CreateTransactionDialogData {
   otherAccounts: AccountResponse[];
 }
 
+/**
+ * What the transaction does with the money of this account: it leaves the account,
+ * arrives at it, or is moved from it to another account of the user.
+ */
+export type TransactionType =
+  { kind: 'expense' } | { kind: 'income' } | { kind: 'transfer'; toAccountId: string };
+
+/** An entry of the "Transfer to" group of the type select. */
+interface TransferOption {
+  account: AccountResponse;
+  type: TransactionType;
+}
+
 interface UnitOption {
   label: string;
   value: Unit;
 }
+
+/**
+ * The options are objects, which mat-select compares by reference, so every option
+ * and the default value of the form use these same instances.
+ */
+const EXPENSE: TransactionType = { kind: 'expense' };
+const INCOME: TransactionType = { kind: 'income' };
 
 /** Maps UnitCategory enum values to the Unit hundred-range they occupy.
  *  Uncategorized (1) → units 1–99, Length (2) → 101–199, etc. */
@@ -81,7 +101,12 @@ export class CreateTransactionDialog implements OnInit {
 
   readonly categories = signal<CategoryResponse[]>([]);
   readonly items = signal<ItemResponse[]>([]);
-  readonly otherAccounts: AccountResponse[] = this.data.otherAccounts;
+  readonly expense = EXPENSE;
+  readonly income = INCOME;
+  readonly transferOptions: TransferOption[] = this.data.otherAccounts.map((account) => ({
+    account,
+    type: { kind: 'transfer', toAccountId: account.id },
+  }));
   readonly unitOptions: UnitOption[] = ALL_UNIT_OPTIONS;
 
   readonly loading = signal(false);
@@ -91,7 +116,7 @@ export class CreateTransactionDialog implements OnInit {
   readonly form = this.fb.nonNullable.group({
     occurredAt: [this.todayIso()],
     categoryId: [''],
-    type: ['expense' as 'expense' | 'income'],
+    type: [EXPENSE],
     items: this.fb.array([this.buildItemGroup()]),
   });
 
@@ -157,18 +182,12 @@ export class CreateTransactionDialog implements OnInit {
     this.errorMessage.set('');
 
     const { occurredAt, categoryId, type, items } = this.form.getRawValue();
-    const accountId = this.data.accountId;
-
-    const isExpense = type === 'expense';
-    const isIncome = type === 'income';
-    const isTransfer = !isExpense && !isIncome;
 
     this.transactionService
       .createTransaction({
         occurredAt: new Date(occurredAt).toISOString(),
         categoryId: categoryId || null,
-        fromAccountId: isExpense || isTransfer ? accountId : null,
-        toAccountId: isIncome ? accountId : isTransfer ? type : null,
+        ...this.accountsOf(type),
         items: items.map((i) => ({
           itemId: i.itemId || null,
           totalPrice: i.totalPrice,
@@ -190,6 +209,23 @@ export class CreateTransactionDialog implements OnInit {
 
   onCancel(): void {
     this.dialogRef.close(false);
+  }
+
+  /** Returns the account the money leaves and the account it arrives at. */
+  private accountsOf(type: TransactionType): {
+    fromAccountId: string | null;
+    toAccountId: string | null;
+  } {
+    const accountId = this.data.accountId;
+
+    switch (type.kind) {
+      case 'expense':
+        return { fromAccountId: accountId, toAccountId: null };
+      case 'income':
+        return { fromAccountId: null, toAccountId: accountId };
+      case 'transfer':
+        return { fromAccountId: accountId, toAccountId: type.toAccountId };
+    }
   }
 
   private buildItemGroup() {
