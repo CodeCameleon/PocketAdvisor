@@ -21,7 +21,7 @@ RUN npx ng build --configuration $BUILD_CONFIGURATION \
 # Runtime stage: only nginx and the built static files.
 # Node.js, node_modules and the source code are left behind.
 # -----------------------------------------------------------------------------
-FROM nginx/nginx-unprivileged:1.30-alpine-slim AS runtime
+FROM nginx/nginx-unprivileged:1.31-alpine-slim AS runtime
 
 ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor Web" \
@@ -29,13 +29,14 @@ LABEL org.opencontainers.image.title="PocketAdvisor Web" \
       org.opencontainers.image.source="https://github.com/CodeCameleon/PocketAdvisor"
 ENV APP_VERSION=$APP_VERSION
 
-# The base image can lag behind the security fixes of Alpine, so the OpenSSL libraries
-# are upgraded to the newest release in the Alpine repository. This is needed for
-# CVE-2026-124709 (fixed in 3.5.9-r2) and can be removed once the base image ships the
-# fix. The upgrade needs root, then the image switches back to the unprivileged user
-# (UID 101) of the base image.
+# The base image can lag behind the security fixes of Alpine, so every installed package
+# is upgraded to its newest release in the Alpine repository. This picks up fixes such as
+# CVE-2026-124709 (OpenSSL, fixed in 3.5.9-r2) and CVE-2026-140044 (BusyBox, fixed in
+# 1.37.0-r32) as soon as Alpine publishes them, without waiting for a new base image.
+# The upgrade needs root, then the image switches back to the unprivileged user (UID 101)
+# of the base image.
 USER root
-RUN apk upgrade --no-cache libcrypto3 libssl3
+RUN apk upgrade --no-cache
 USER 101
 
 # Rendered in the build stage with the API URL of the bundle (see nginx/render-config.mjs).
