@@ -108,8 +108,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          # The same Node.js major version as the build stage of Frontend/Dockerfile.
-          node-version: '24'
+          # Frontend/.nvmrc holds the Node.js major version of the build stage of
+          # Frontend/Dockerfile, so CI, local development and the image use the same one.
+          node-version-file: Frontend/.nvmrc
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
       # The same commands as README section 3.4.
@@ -135,7 +136,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24'
+          node-version-file: Frontend/.nvmrc
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
       - name: Install locked dependencies

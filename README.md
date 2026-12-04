@@ -8,7 +8,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 ## Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
-- [Node.js 20+ and npm 11+](https://nodejs.org)
+- [Node.js 26 and npm 11+](https://nodejs.org) (the version is in `Frontend/.nvmrc`, so `nvm use` or `fnm use` in `Frontend/` picks it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
 
 ---
@@ -287,7 +287,7 @@ gate-tests          ─┘
 |---|---|---|
 | `backend-static` | Locked restore with the NuGet vulnerability audit, code style, and the build with the .NET analyzers. Every warning is an error. | [2.6](#26-static-checks) |
 | `backend-unit-tests` | The business rules of the backend without a database: the request validators, the services, the error mapping of the controllers and the exception middleware. A run that finds no tests fails. | [2.7](#27-unit-tests) |
-| `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
+| `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js version of `Frontend/.nvmrc`, which is the major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
 | `frontend-unit-tests` | The services, the session interceptor, the route guards and the logic of the components, without a backend or a browser. A run that finds no tests fails. | [3.5](#35-unit-tests) |
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
 | `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
