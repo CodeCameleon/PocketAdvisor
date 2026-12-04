@@ -1,44 +1,39 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Navbar } from './navbar';
-import { SessionService } from '../../core/services/session';
-import { makeJwt } from '../../../testing/test-helpers';
+import { environment } from '../../../environments/environment';
+import { makeJwt, startSession } from '../../../testing/test-helpers';
 
 describe('Navbar', () => {
-  const jwt = signal<string | null>(null);
-  const sessionService = {
-    isLoggedIn: () => jwt() !== null,
-    getJwt: () => jwt(),
-    logout: vi.fn(() => of(undefined)),
-  };
-
   function render() {
     const fixture = TestBed.createComponent(Navbar);
     fixture.detectChanges();
-    return { component: fixture.componentInstance, text: () => fixture.nativeElement.textContent };
+    return {
+      component: fixture.componentInstance,
+      text: () => fixture.nativeElement.textContent as string,
+      detectChanges: () => fixture.detectChanges(),
+    };
   }
 
   beforeEach(() => {
-    jwt.set(null);
-    sessionService.logout.mockClear();
     TestBed.configureTestingModule({
       imports: [Navbar],
-      providers: [provideRouter([]), { provide: SessionService, useValue: sessionService }],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     });
   });
 
-  it('shows no page links to a logged-out user', () => {
-    const { text } = render();
+  afterEach(() => TestBed.inject(HttpTestingController).verify());
 
-    expect(text()).not.toContain('Accounts');
+  it('shows no page links to a logged-out user', () => {
+    expect(render().text()).not.toContain('Accounts');
   });
 
   it('shows the page links but not the admin link to a user', () => {
-    jwt.set(makeJwt({ role: 'User' }));
+    startSession(makeJwt({ role: 'User' }));
 
     const { component, text } = render();
 
@@ -48,15 +43,8 @@ describe('Navbar', () => {
     expect(text()).not.toContain('Admin');
   });
 
-  it.each([
-    ['the role claim', { role: 'Administrator' }],
-    ['a list of roles', { roles: ['User', 'Administrator'] }],
-    [
-      'the long .NET role claim',
-      { 'http://schemas.microsoft.com/ws/2008/06/identity/claims/role': 'Administrator' },
-    ],
-  ])('shows the admin link to an administrator with %s', (_, payload) => {
-    jwt.set(makeJwt(payload));
+  it('shows the admin link to an administrator', () => {
+    startSession(makeJwt({ role: 'Administrator' }));
 
     const { component, text } = render();
 
@@ -64,20 +52,32 @@ describe('Navbar', () => {
     expect(text()).toContain('Admin');
   });
 
+  // Regression: the navbar used atob(), which threw on "-" and "_".
+  it('shows the admin link when the token contains - or _', () => {
+    startSession(makeJwt({ role: 'Administrator', note: 'test?user>>' }));
+
+    expect(render().component.isAdmin()).toBe(true);
+  });
+
   it('does not show the admin link when the JWT cannot be decoded', () => {
-    jwt.set('broken');
+    startSession('broken');
 
     expect(render().component.isAdmin()).toBe(false);
   });
 
-  it('logs out and then opens the login page', () => {
-    jwt.set(makeJwt({}));
+  it('logs out, hides the links and then opens the login page', () => {
+    startSession(makeJwt({ role: 'Administrator' }));
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    const { component } = render();
+    const { component, text, detectChanges } = render();
 
     component.logout();
+    TestBed.inject(HttpTestingController)
+      .expectOne(`${environment.apiUrl}/sessions/logout`)
+      .flush(null);
+    detectChanges();
 
-    expect(sessionService.logout).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith(['/auth/login']);
+    expect(component.isAdmin()).toBe(false);
+    expect(text()).not.toContain('Accounts');
   });
 });

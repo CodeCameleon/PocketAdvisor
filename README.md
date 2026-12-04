@@ -237,7 +237,8 @@ Without `--watch=false` the tests run again on every change. The CI pipeline ([s
 |---|---|
 | `core/services` | Every API service sends the right method, URL, body and query parameters. `SessionService`: login, logout and the refresh of the session, including that concurrent callers share a single refresh request, because the refresh token can only be used once. `ApiErrorService`: the mapping of the backend validation errors onto the form fields, including indexed paths such as `Items[1].TotalPrice`. |
 | `core/interceptors` | The JWT is added to every request except the session endpoints. On 401 the session is refreshed once and the request is retried. If the refresh fails, the session ends and the login page opens. |
-| `core/guards` | The redirects of `authGuard`, `noAuthGuard` and `adminGuard`, including every supported form of the role claim and a JWT that cannot be decoded. |
+| `core/guards` | The redirects of `authGuard`, `noAuthGuard` and `adminGuard`, with the real `SessionService`, including a JWT that cannot be decoded. |
+| `core/utils` | Reading the JWT payload: base64url with `-` and `_`, missing padding, UTF-8 claims and malformed tokens, and every supported form of the role claim. |
 | `core/enums` | Every unit has a unique label and lies in the number range of a unit category, which the transaction dialog relies on. |
 | Components | For the pages and the dialogs: what they load and show, what they send to the services, how they handle backend errors, which dialog result reloads a list, and the calculations of the transaction and item pages (amounts, totals, units per item, the chart data per day). |
 

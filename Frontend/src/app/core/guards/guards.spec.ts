@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import {
   ActivatedRouteSnapshot,
   CanActivateFn,
@@ -13,25 +14,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { adminGuard } from './admin';
 import { authGuard } from './auth';
 import { noAuthGuard } from './no-auth';
-import { SessionService } from '../services/session';
-import { makeJwt } from '../../../testing/test-helpers';
-
-/** A SessionService stand-in whose JWT the test sets directly. */
-class SessionStub {
-  readonly jwt = signal<string | null>(null);
-  readonly isLoggedIn = () => this.jwt() !== null;
-  getJwt(): string | null {
-    return this.jwt();
-  }
-}
+import { makeJwt, startSession } from '../../../testing/test-helpers';
 
 describe('route guards', () => {
-  let session: SessionStub;
-
   beforeEach(() => {
-    session = new SessionStub();
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), { provide: SessionService, useValue: session }],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     });
   });
 
@@ -46,7 +34,7 @@ describe('route guards', () => {
 
   describe('authGuard', () => {
     it('lets a logged-in user through', () => {
-      session.jwt.set(makeJwt({}));
+      startSession(makeJwt({}));
 
       expect(run(authGuard)).toBe(true);
     });
@@ -62,33 +50,31 @@ describe('route guards', () => {
     });
 
     it('redirects a logged-in user to the accounts page', () => {
-      session.jwt.set(makeJwt({}));
+      startSession(makeJwt({}));
 
       expect(run(noAuthGuard)).toBe('/accounts');
     });
   });
 
+  // The claim formats themselves are covered by core/utils/jwt.spec.ts.
   describe('adminGuard', () => {
-    const msRoleClaim = 'http://schemas.microsoft.com/ws/2008/06/identity/claims/role';
-
-    it.each([
-      ['the role claim', { role: 'Administrator' }],
-      ['the roles claim', { roles: 'Administrator' }],
-      ['the long .NET role claim', { [msRoleClaim]: 'Administrator' }],
-      ['a list of roles', { role: ['User', 'Administrator'] }],
-    ])('lets an administrator through with %s', (_, payload) => {
-      session.jwt.set(makeJwt(payload));
+    it('lets an administrator through', () => {
+      startSession(makeJwt({ role: 'Administrator' }));
 
       expect(run(adminGuard)).toBe(true);
     });
 
-    it.each([
-      ['a user role', { role: 'User' }],
-      ['a list without the administrator role', { role: ['User'] }],
-      ['no role at all', {}],
-      ['a role that only differs in case', { role: 'administrator' }],
-    ])('redirects a user with %s', (_, payload) => {
-      session.jwt.set(makeJwt(payload));
+    // Regression: the guard used atob(), which threw on "-" and "_".
+    it('lets an administrator through whose token contains - or _', () => {
+      const jwt = makeJwt({ role: 'Administrator', note: 'test?user>>' });
+      expect(jwt.split('.')[1]).toMatch(/[-_]/);
+      startSession(jwt);
+
+      expect(run(adminGuard)).toBe(true);
+    });
+
+    it('redirects a user without the administrator role', () => {
+      startSession(makeJwt({ role: 'User' }));
 
       expect(run(adminGuard)).toBe('/auth/login');
     });
@@ -98,7 +84,7 @@ describe('route guards', () => {
     });
 
     it('redirects instead of failing when the JWT cannot be decoded', () => {
-      session.jwt.set('not-a-jwt');
+      startSession('not-a-jwt');
 
       expect(run(adminGuard)).toBe('/auth/login');
     });

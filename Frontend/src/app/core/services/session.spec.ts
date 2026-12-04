@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { SessionService } from './session';
 import { environment } from '../../../environments/environment';
+import { makeJwt } from '../../../testing/test-helpers';
 
 describe('SessionService', () => {
   const base = `${environment.apiUrl}/sessions`;
@@ -153,6 +154,24 @@ describe('SessionService', () => {
 
       expect(failed).toBe(false);
       expect(service.isLoggedIn()).toBe(false);
+    });
+  });
+
+  describe('isAdmin', () => {
+    it('is false without a session', () => {
+      expect(service.isAdmin()).toBe(false);
+    });
+
+    it('follows the role of the current JWT', () => {
+      logIn(makeJwt({ role: 'User' }));
+      expect(service.isAdmin()).toBe(false);
+
+      service.refresh().subscribe();
+      http.expectOne(`${base}/refresh`).flush({ jsonWebToken: makeJwt({ role: 'Administrator' }) });
+      expect(service.isAdmin()).toBe(true);
+
+      service.clear();
+      expect(service.isAdmin()).toBe(false);
     });
   });
 
