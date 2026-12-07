@@ -37,6 +37,8 @@ docker compose up -d --wait db
 
 The backend connects on `localhost:5432` by default. The port is published on the loopback interface (`127.0.0.1`) only, so the database is not reachable from other machines on the network.
 
+The database runs PostgreSQL 19, and the `db_data` volume is mounted at `/var/lib/postgresql`, where PostgreSQL 18 and later keep their data in a version-specific subdirectory. A volume created by the earlier PostgreSQL 17 setup cannot be used by it: the data is in the old layout, and a new major version cannot read it without `pg_upgrade` anyway. If the database container does not become healthy, recreate the volume with `docker compose down -v` and start again. This deletes the local data; in Development the seed data is inserted again at the next start of the backend.
+
 ---
 
 ## 2. Backend
