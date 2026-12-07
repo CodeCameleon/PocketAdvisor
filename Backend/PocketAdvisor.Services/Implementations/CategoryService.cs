@@ -294,6 +294,8 @@ public sealed partial class CategoryService
                 TransactionRepository.Update(transaction);
             }
 
+            await TransactionManager.SaveChangesAsync();
+
             CategoryRepository.Delete(personalCategory);
         }
 
@@ -518,6 +520,8 @@ public sealed partial class CategoryService
                 transaction.CategoryId = globalCategory.Id;
                 TransactionRepository.Update(transaction);
             }
+
+            await TransactionManager.SaveChangesAsync();
 
             CategoryRepository.Delete(personalCategory);
         }
