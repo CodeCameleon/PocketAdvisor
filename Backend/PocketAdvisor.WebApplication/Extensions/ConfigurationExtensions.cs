@@ -26,6 +26,11 @@ public static class ConfigurationExtensions
     private const string ApiKey = "ApiKey";
 
     /// <summary>
+    /// The name of the base URL of the Resend API in the configuration.
+    /// </summary>
+    private const string ApiUrl = "ApiUrl";
+
+    /// <summary>
     /// The name of the frontend base URL in the configuration.
     /// </summary>
     private const string BaseUrl = "BaseUrl";
@@ -137,6 +142,14 @@ public static class ConfigurationExtensions
     /// </summary>
     private static readonly CompositeFormat KeyNotFoundMessageTemplate = CompositeFormat.Parse(
         "The required configuration key '{0}' is missing or empty."
+    );
+
+    /// <summary>
+    /// The message template used for configuration keys whose value is not an absolute HTTP or HTTPS URL,
+    /// parsed once for repeated use.
+    /// </summary>
+    private static readonly CompositeFormat NotAbsoluteHttpUrlMessageTemplate = CompositeFormat.Parse(
+        "The configuration key '{0}' must be an absolute HTTP or HTTPS URL."
     );
 
     /// <summary>
@@ -375,6 +388,44 @@ public static class ConfigurationExtensions
         }
 
         return apiKey;
+    }
+
+    #endregion
+
+    #region GetResendApiUrl
+
+    /// <summary>
+    /// Gets the base URL of the Resend API from the configuration.
+    /// </summary>
+    /// <param name="configuration">The configuration instance.</param>
+    /// <returns>
+    /// The base URL of the Resend API, or <see langword="null" /> if it is not set.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// If the value is set, but it is not an absolute HTTP or HTTPS URL.
+    /// </exception>
+    public static Uri? GetResendApiUrl(this IConfiguration configuration)
+    {
+        string? apiUrl = configuration.GetSection(Resend).GetValue<string>(ApiUrl);
+
+        if (string.IsNullOrWhiteSpace(apiUrl))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(apiUrl, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            string message = string.Format(
+                CultureInfo.InvariantCulture,
+                NotAbsoluteHttpUrlMessageTemplate,
+                string.Join(Colon, Resend, ApiUrl)
+            );
+
+            throw new InvalidOperationException(message);
+        }
+
+        return uri;
     }
 
     #endregion

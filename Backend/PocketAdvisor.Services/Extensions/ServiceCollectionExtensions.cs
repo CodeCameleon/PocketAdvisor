@@ -46,12 +46,22 @@ public static class ServiceCollectionExtensions
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="apiKey">The api key for the Resend email service.</param>
-    public static void AddResendClient(this IServiceCollection services, string apiKey)
+    /// <param name="apiUrl">
+    /// The base URL of the Resend API.
+    /// If it is not provided, the default URL will be used.
+    /// </param>
+    public static void AddResendClient(this IServiceCollection services, string apiKey,
+        Uri? apiUrl = null)
     {
         services.AddHttpClient<ResendClient>();
         services.Configure<ResendClientOptions>(options =>
         {
             options.ApiToken = apiKey;
+
+            if (apiUrl is not null)
+            {
+                options.ApiUrl = apiUrl.AbsoluteUri;
+            }
         });
         services.AddTransient<IResend, ResendClient>();
     }
