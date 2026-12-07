@@ -77,11 +77,12 @@ jobs:
           cache-dependency-path: Backend/**/packages.lock.json
       - name: Restore (locked)
         run: dotnet restore --locked-mode
-      # The same command as README section 2.7. A run that discovers no tests fails,
-      # because an empty test run proves nothing.
+      # The same command as README section 2.7. Only the unit test project is run here.
+      # The integration tests need the built image and run after the build. A run that
+      # discovers no tests fails, because an empty test run proves nothing.
       - name: Run the unit tests
         run: >-
-          dotnet test --no-restore -c Release
+          dotnet test PocketAdvisor.UnitTests/PocketAdvisor.UnitTests.csproj --no-restore -c Release
           --logger "trx;LogFileName=unit-tests.trx"
           --results-directory TestResults
           -- RunConfiguration.TreatNoTestsAsError=true
