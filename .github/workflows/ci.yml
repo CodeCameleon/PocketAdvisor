@@ -417,23 +417,36 @@ jobs:
           name: candidate-images-${{ github.sha }}
           path: dist/
       # The same check as the image scan: the archive must be the one the build recorded.
-      # After loading, the tag must point to exactly that image, not to anything older.
+      # After loading, the tag must point to exactly the content of that archive, not to anything
+      # older. Docker reports the ID of a loaded image in a format that depends on its image store
+      # (the config digest in the classic store, the manifest digest in the containerd store), so
+      # the content is compared instead: the layers (diff IDs) listed in the image's configuration.
+      # The ID Docker reports is kept to check the running container in the same format later.
       - name: Verify and load the API image
         run: |
+          archive="dist/${IMAGE}.tar"
           (cd dist && sha256sum --check --strict SHA256SUMS)
-          image_id="$(bash .github/scripts/image-config-digest.sh "dist/${IMAGE}.tar")"
+          image_id="$(bash .github/scripts/image-config-digest.sh "${archive}")"
           recorded_id="$(jq --raw-output --arg image "${IMAGE}" '.images[$image].image_id' dist/build-info.json)"
           if [ "${image_id}" != "${recorded_id}" ]; then
             echo "The archive holds ${image_id}, but the build recorded ${recorded_id}." >&2
             exit 1
           fi
-          docker image load --input "dist/${IMAGE}.tar"
-          loaded_id="$(docker image inspect --format '{{.Id}}' "${IMAGE}:${APP_VERSION}")"
-          if [ "${loaded_id}" != "${image_id}" ]; then
-            echo "${IMAGE}:${APP_VERSION} is ${loaded_id}, not the built ${image_id}." >&2
+          config_path="$(tar --extract --to-stdout --file "${archive}" manifest.json | jq --raw-output '.[0].Config')"
+          expected="$(tar --extract --to-stdout --file "${archive}" "${config_path}" | jq --compact-output '.rootfs.diff_ids')"
+
+          docker image load --input "${archive}"
+          loaded="$(docker image inspect --format '{{json .}}' "${IMAGE}:${APP_VERSION}" | jq --compact-output '.RootFS.Layers')"
+          if [ "${loaded}" != "${expected}" ]; then
+            echo "${IMAGE}:${APP_VERSION} does not hold the content of the built ${image_id}." >&2
+            echo "Expected: ${expected}" >&2
+            echo "Loaded:   ${loaded}" >&2
             exit 1
           fi
+          loaded_id="$(docker image inspect --format '{{.Id}}' "${IMAGE}:${APP_VERSION}")"
+          echo "Loaded the built ${image_id} as ${loaded_id}."
           echo "IMAGE_ID=${image_id}" >> "${GITHUB_ENV}"
+          echo "LOADED_IMAGE_ID=${loaded_id}" >> "${GITHUB_ENV}"
       # The image has no secrets and this job uses no repository secrets, so the API gets a
       # throwaway store. The container runs as a non-root user, so the files must be readable.
       - name: Create a throwaway SecureStore
@@ -457,8 +470,8 @@ jobs:
         run: |
           container_id="$(docker compose ps --quiet api)"
           running_id="$(docker inspect --format '{{.Image}}' "${container_id}")"
-          if [ "${running_id}" != "${IMAGE_ID}" ]; then
-            echo "The API container runs ${running_id}, not the built ${IMAGE_ID}." >&2
+          if [ "${running_id}" != "${LOADED_IMAGE_ID}" ]; then
+            echo "The API container runs ${running_id}, not the loaded ${LOADED_IMAGE_ID} (built as ${IMAGE_ID})." >&2
             exit 1
           fi
           health="$(curl --fail --silent --show-error --max-time 10 "${POCKETADVISOR_TEST_API_URL}health")"
@@ -466,7 +479,7 @@ jobs:
             echo "GET /health answered '${health}' instead of 'Healthy'." >&2
             exit 1
           fi
-          echo "The API container runs ${running_id} and reports Healthy."
+          echo "The API container runs ${running_id} (built as ${IMAGE_ID}) and reports Healthy."
       # The same command as README section 2.8. A run that discovers no tests fails,
       # because an empty test run proves nothing.
       - name: Run the integration tests
