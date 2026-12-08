@@ -40,7 +40,8 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateUserRequestValidator>
 
 // Adds the Resend client to the container.
 builder.Services.AddResendClient(
-    builder.Configuration.GetResendApiKey()
+    builder.Configuration.GetResendApiKey(),
+    builder.Configuration.GetResendApiUrl()
 );
 
 // Adds the services to the container.

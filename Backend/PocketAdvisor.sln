@@ -27,6 +27,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.WebApplicatio
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.UnitTests", "PocketAdvisor.UnitTests\PocketAdvisor.UnitTests.csproj", "{07FF00DB-2E46-44DE-8657-71DED1D880DD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PocketAdvisor.IntegrationTests", "PocketAdvisor.IntegrationTests\PocketAdvisor.IntegrationTests.csproj", "{7877792A-6DA9-4377-AAEB-7F245F1CAF9C}"
+EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "GitHub", "GitHub", "{A629A416-957C-4CEA-A6E6-85ED31ED804A}"
 	ProjectSection(SolutionItems) = preProject
 		..\.github\dependabot.yml = ..\.github\dependabot.yml
@@ -44,6 +46,13 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\install-trivy.sh = ..\.github\scripts\install-trivy.sh
 		..\.github\scripts\security_gate.py = ..\.github\scripts\security_gate.py
 		..\.github\scripts\test_security_gate.py = ..\.github\scripts\test_security_gate.py
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"
+	ProjectSection(SolutionItems) = preProject
+		..\.github\integration-tests\compose.yml = ..\.github\integration-tests\compose.yml
+		..\.github\integration-tests\create-test-secure-store.cs = ..\.github\integration-tests\create-test-secure-store.cs
+		..\.github\integration-tests\resend_stub.py = ..\.github\integration-tests\resend_stub.py
 	EndProjectSection
 EndProject
 Global
@@ -88,9 +97,14 @@ Global
 		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{07FF00DB-2E46-44DE-8657-71DED1D880DD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7877792A-6DA9-4377-AAEB-7F245F1CAF9C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7877792A-6DA9-4377-AAEB-7F245F1CAF9C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7877792A-6DA9-4377-AAEB-7F245F1CAF9C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7877792A-6DA9-4377-AAEB-7F245F1CAF9C}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{0253EDD4-8C9D-484C-8FCD-4A535BA5C647} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
 		{AEBC34AA-FEA2-4F2F-9CCE-E4CE6C703F19} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
+		{C35E52D5-F363-4923-ACF0-2EF419EFA93B} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
 	EndGlobalSection
 EndGlobal

@@ -37,6 +37,8 @@ docker compose up -d --wait db
 
 The backend connects on `localhost:5432` by default. The port is published on the loopback interface (`127.0.0.1`) only, so the database is not reachable from other machines on the network.
 
+The database runs PostgreSQL 19, and the `db_data` volume is mounted at `/var/lib/postgresql`, where PostgreSQL 18 and later keep their data in a version-specific subdirectory. A volume created by the earlier PostgreSQL 17 setup cannot be used by it: the data is in the old layout, and a new major version cannot read it without `pg_upgrade` anyway. If the database container does not become healthy, recreate the volume with `docker compose down -v` and start again. This deletes the local data; in Development the seed data is inserted again at the next start of the backend.
+
 ---
 
 ## 2. Backend
@@ -145,8 +147,10 @@ dotnet build --no-restore -c Release
 The unit tests are in the `PocketAdvisor.UnitTests` project and use [NUnit](https://nunit.org) and [Moq](https://github.com/devlooped/moq). Run them from the `Backend/` directory. They need neither the database nor the secrets, so they run without the setup of 2.1–2.3. The CI pipeline ([section 5](#5-continuous-integration)) runs the same command.
 
 ```bash
-dotnet test -c Release -- RunConfiguration.TreatNoTestsAsError=true
+dotnet test PocketAdvisor.UnitTests/PocketAdvisor.UnitTests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
 ```
+
+The command names the project, because a plain `dotnet test` on the solution would also start the integration tests of [2.8](#28-integration-tests), which need the running image.
 
 `TreatNoTestsAsError` makes the run fail if no test is found, because a run without tests proves nothing. Check the number of tests in the summary as well: a passing run with far fewer tests than expected means that tests were not discovered.
 
@@ -157,7 +161,80 @@ dotnet test -c Release -- RunConfiguration.TreatNoTestsAsError=true
 | `Services` | The business rules of the services: ownership checks between users, name uniqueness, the merging of personal categories into a global one, the transaction rules, and the whole token lifecycle of registration, email verification, login, refresh, logout and password reset. |
 | `Web` | The mapping of service errors to HTTP status codes in `BaseController`, and that `ExceptionHandlingMiddleware` hides exception details outside Development. |
 
-The services are tested without a database. `Fakes/` holds in-memory repositories that evaluate the same predicates as the real ones, and a transaction manager that records whether a service began, saved and committed a transaction. Validators, the password hasher and the token handling are the real implementations; only the email client is mocked. These tests therefore do not cover the database itself: the EF Core mapping, the unique indexes, the delete behaviours and the SQL translation of the queries are left to the integration tests.
+The services are tested without a database. `Fakes/` holds in-memory repositories that evaluate the same predicates as the real ones, and a transaction manager that records whether a service began, saved and committed a transaction. Validators, the password hasher and the token handling are the real implementations; only the email client is mocked. These tests therefore do not cover the database itself: the EF Core mapping, the unique indexes, the delete behaviours and the SQL translation of the queries are left to the integration tests ([2.8](#28-integration-tests)).
+
+### 2.8 Integration tests
+
+The integration tests are in the `PocketAdvisor.IntegrationTests` project and use NUnit. They test the API the way it is delivered: the image built from `Backend/Dockerfile`, started through `docker-compose.yml` with its PostgreSQL database, and called over HTTP from outside the container. In CI they run on exactly the image the `build` job made ([5.2](#52-build-once-scan-the-same-artifact)).
+
+They cover what the unit tests cannot: the migrations and the EF Core mapping, the unique indexes, the delete behaviours and the SQL translation of the queries, together with the HTTP side: routing, model binding, the JWT authentication and the role checks, the status codes and problem details, the refresh token cookie and its rotation, and the rate limiter.
+
+The containers run with the override `.github/integration-tests/compose.yml`, which changes only settings of the API, never the image:
+
+- **Secrets:** a throwaway SecureStore with test values (`.github/integration-tests/create-test-secure-store.cs`), so neither `secrets.key` nor any real secret is needed.
+- **Emails:** the optional `Resend:ApiUrl` setting points the Resend client at a stub (`.github/integration-tests/resend_stub.py`, Python standard library only) that records the emails instead of sending them. The tests read the verification and password reset links from it, so registration, email verification and password reset run exactly as a user goes through them. Without the setting, the API calls the real Resend API as before.
+- **Rate limit:** every request of a test run comes from the same address, so the run would share the limit of 5 requests per minute of the authentication endpoints. The override sets the limit and the window from `POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT` and `POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS`, which the tests read as well. `RateLimitingTests` uses up that limit, checks the 429 response, and waits until the limit is lifted, so the other tests are not affected. The per-address partitioning itself cannot be tested from one address.
+- **Environment:** `ASPNETCORE_ENVIRONMENT=Production`, so the tests also check that there is no seed data, no Swagger and no exception detail.
+
+The tests use the database directly only where the API offers no way: to make a user an administrator, and to check what was stored, such as the password hash or the rows a delete should have removed.
+
+| Folder | What it contains |
+|---|---|
+| `Api` | One fixture per area: `ApplicationTests` (health, Swagger hidden, every migration applied, no model change without a migration, no seed data), `UserTests` (registration, email verification, password reset), `SessionTests` (login, the JWT, forged and altered tokens, the refresh token cookie, rotation and logout), `RateLimitingTests`, `AccountTests`, `CategoryTests` (including the merge of personal categories into a new global one), `ItemTests` and `TransactionTests`. Every area also checks that a user cannot see or change the data of another user. |
+| `Infrastructure` | The settings, the routes, the HTTP assertions, the client of the email stub, the database access and the shared test steps. |
+
+**Running them locally.** Stop the stack of [2.5](#25-run-the-backend-in-docker-alternative-to-24) first, because the test stack uses the same host ports, or set `POSTGRES_PORT`, `API_PORT` and `RESEND_STUB_PORT` (and the matching `POCKETADVISOR_TEST_*` URLs and port) to free ones. The separate project name keeps the test database apart from your development data. Run the commands from the root of the repository. The variables only last for the current terminal session, so set them again in a new one.
+
+Bash (Linux, macOS, WSL):
+
+```bash
+export COMPOSE_PROJECT_NAME=pocketadvisor-tests
+export COMPOSE_FILE=docker-compose.yml:.github/integration-tests/compose.yml
+export POSTGRES_DB=PocketAdvisor POSTGRES_USER=pocketadvisor_test POSTGRES_PASSWORD=local-throwaway
+export ASPNETCORE_ENVIRONMENT=Production
+export POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT=500 POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS=10
+export POCKETADVISOR_TEST_DB_USERNAME="$POSTGRES_USER" POCKETADVISOR_TEST_DB_PASSWORD="$POSTGRES_PASSWORD"
+export POCKETADVISOR_TEST_SECURE_STORE="$PWD/.test-secrets/secrets.bin" POCKETADVISOR_TEST_SECURE_KEY="$PWD/.test-secrets/secrets.key"
+
+mkdir -p .test-secrets
+dotnet run .github/integration-tests/create-test-secure-store.cs -- "$POCKETADVISOR_TEST_SECURE_STORE" "$POCKETADVISOR_TEST_SECURE_KEY"
+docker compose up -d --build --wait api
+
+cd Backend
+dotnet test PocketAdvisor.IntegrationTests/PocketAdvisor.IntegrationTests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+cd ..
+docker compose down -v
+```
+
+PowerShell 7 or later (Windows):
+
+```powershell
+$env:COMPOSE_PROJECT_NAME = "pocketadvisor-tests"
+$env:COMPOSE_FILE = "docker-compose.yml;.github/integration-tests/compose.yml"
+$env:POSTGRES_DB = "PocketAdvisor"
+$env:POSTGRES_USER = "pocketadvisor_test"
+$env:POSTGRES_PASSWORD = "local-throwaway"
+$env:ASPNETCORE_ENVIRONMENT = "Production"
+$env:POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT = "500"
+$env:POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS = "10"
+$env:POCKETADVISOR_TEST_DB_USERNAME = $env:POSTGRES_USER
+$env:POCKETADVISOR_TEST_DB_PASSWORD = $env:POSTGRES_PASSWORD
+$env:POCKETADVISOR_TEST_SECURE_STORE = Join-Path $PWD ".test-secrets\secrets.bin"
+$env:POCKETADVISOR_TEST_SECURE_KEY = Join-Path $PWD ".test-secrets\secrets.key"
+
+New-Item -ItemType Directory -Force -Path .test-secrets | Out-Null
+dotnet run .github/integration-tests/create-test-secure-store.cs -- $env:POCKETADVISOR_TEST_SECURE_STORE $env:POCKETADVISOR_TEST_SECURE_KEY
+docker compose up -d --build --wait api
+
+Push-Location Backend
+dotnet test PocketAdvisor.IntegrationTests/PocketAdvisor.IntegrationTests.csproj -c Release -- RunConfiguration.TreatNoTestsAsError=true
+Pop-Location
+docker compose down -v
+```
+
+The commands are written for PowerShell 7 (`pwsh`), not for the older Windows PowerShell 5.1. After the run, `Remove-Item Env:COMPOSE_FILE, Env:COMPOSE_PROJECT_NAME` (or `unset COMPOSE_FILE COMPOSE_PROJECT_NAME` in Bash) makes `docker compose` use only `docker-compose.yml` again in the same session.
+
+`.test-secrets/` holds only throwaway values and is ignored by Git. The API, the stub and the database are reached at their defaults `http://127.0.0.1:5078/`, `http://127.0.0.1:8025/` and `127.0.0.1:5432`; `POCKETADVISOR_TEST_API_URL`, `POCKETADVISOR_TEST_EMAIL_STUB_URL`, `POCKETADVISOR_TEST_DB_HOST`, `POCKETADVISOR_TEST_DB_PORT` and `POCKETADVISOR_TEST_DB_NAME` override them. If a required variable is missing or the stack is not running, the tests fail with the reason; none is skipped, because a skipped test has not checked anything.
 
 ---
 
@@ -277,9 +354,9 @@ The two badges at the top of this README show the result of the latest run for a
 ```
 backend-static      ─┐
 backend-unit-tests  ─┤
-frontend-static     ─┤
-frontend-unit-tests ─┼─ build ─ image-scan (pocketadvisor-api, pocketadvisor-web)
-dockerfile-lint     ─┤
+frontend-static     ─┤           ┌─ image-scan (pocketadvisor-api, pocketadvisor-web)
+frontend-unit-tests ─┼─ build ───┤
+dockerfile-lint     ─┤           └─ integration-tests (load ─ start ─ smoke test ─ full suite)
 secret-scan         ─┤
 gate-tests          ─┘
 ```
@@ -295,12 +372,13 @@ gate-tests          ─┘
 | `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
+| `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database and the Resend stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
 
-The first six jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan only starts when the build has passed. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first seven jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan and the integration tests only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
-The `backend-unit-tests` and `frontend-unit-tests` jobs keep the test results as the `backend-unit-test-results-<commit>` and `frontend-unit-test-results-<commit>` artifacts for 14 days, also when the job fails, so a failing test can be read without running the pipeline again.
+The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>`, `frontend-unit-test-results-<commit>`, and `integration-test-results-<commit>`, which also holds the logs of the database, stub and API containers.
 
-The pipeline has no integration test job yet, because there are no integration tests to run: a test job that finds no tests proves nothing. It will be added together with the first integration tests. Until then, a green run means that the source passed the static checks, that the backend unit tests passed, that the images could be built, and that the security gate passed for the built images. The unit tests check the business rules of the backend in isolation; they say nothing about the database, the HTTP pipeline or the frontend.
+A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, and that the built API image passed the integration tests from its HTTP API down to PostgreSQL. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub.
 
 ### 5.2 Build once, scan the same artifact
 
@@ -311,7 +389,7 @@ Both images are saved with `docker image save` and uploaded as the `candidate-im
 - `SHA256SUMS`, the SHA-256 of each archive,
 - `build-info.json`, with the commit, the pull request head, the ref, the event, the run, the tags and the image ID of each image.
 
-The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the build recorded. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and, later, the integration tests have to look at exactly these archives.
+The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the build recorded. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and the integration tests have to look at exactly these archives. The `integration-tests` job checks the API archive the same way before it loads it. After loading, it checks that the tag holds the content of the archive (the same layers as the archived image configuration), because Docker reports the ID of a loaded image in a format that depends on its image store: the configuration digest in the classic store, the manifest digest in the containerd store. The smoke test then checks that the running container uses exactly that loaded image.
 
 The identifiers refer to different things and are not expected to be equal: the commit SHA identifies the source, the tag is a movable name, the image ID is the digest of the image configuration, and the archive checksum covers the bytes of one `.tar` file. The checksum shows that the archive did not change between the jobs of the run; it does not prove who made it.
 
@@ -379,4 +457,4 @@ The scan only covers the current files, not the Git history. If a real secret is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)` and `Image scan (pocketadvisor-web)`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)` and `Integration tests`.
