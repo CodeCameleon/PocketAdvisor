@@ -1,0 +1,41 @@
+# Compose override for the integration tests (README section 2.8), used together with the
+# docker-compose.yml of the repository root:
+#
+#   docker compose -f docker-compose.yml -f .github/integration-tests/compose.yml up ...
+#
+# The API runs the image unchanged; only its settings differ from docker-compose.yml:
+#   - its secrets come from a throwaway store (.github/integration-tests/create-test-secure-store.cs)
+#     instead of the committed secrets.bin and the secrets.key that CI does not have,
+#   - its emails go to the Resend stub of this folder instead of the real Resend API,
+#   - its authentication rate limit is raised, because every request of the test run comes
+#     from the same address and would otherwise share the limit of 5 requests per minute.
+services:
+  api:
+    environment:
+      Resend__ApiUrl: http://resend-stub:8025
+      RateLimiting__AuthenticationPermitLimit: ${POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT:?POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT is required}
+      RateLimiting__WindowSeconds: ${POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS:?POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS is required}
+    depends_on:
+      resend-stub:
+        condition: service_healthy
+
+  resend-stub:
+    image: python:3.12-alpine
+    user: "65534:65534"
+    read_only: true
+    command: ["python", "/stub/resend_stub.py", "8025"]
+    volumes:
+      - ./.github/integration-tests/resend_stub.py:/stub/resend_stub.py:ro
+    ports:
+      - "127.0.0.1:${RESEND_STUB_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8025/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  secure_store:
+    file: ${POCKETADVISOR_TEST_SECURE_STORE:?POCKETADVISOR_TEST_SECURE_STORE is required}
+  secure_key:
+    file: ${POCKETADVISOR_TEST_SECURE_KEY:?POCKETADVISOR_TEST_SECURE_KEY is required}

@@ -109,3 +109,6 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Throwaway SecureStore of the local integration test run (README section 2.8)
+.test-secrets/

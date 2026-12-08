@@ -13,7 +13,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
       time: "06:00"
       timezone: Europe/Budapest
     target-branch: dev
@@ -25,7 +26,8 @@ updates:
   - package-ecosystem: nuget
     directory: /Backend
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
       time: "06:00"
       timezone: Europe/Budapest
     target-branch: dev
@@ -41,7 +43,8 @@ updates:
   - package-ecosystem: npm
     directory: /Frontend
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
       time: "06:00"
       timezone: Europe/Budapest
     target-branch: dev
@@ -65,16 +68,24 @@ updates:
   - package-ecosystem: docker
     directories: [/Backend, /Frontend]
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
       time: "06:00"
       timezone: Europe/Budapest
     target-branch: dev
+    # The Node.js major version is also written in Frontend/.nvmrc (CI and local
+    # development) and in the engines field of Frontend/package.json, which Dependabot
+    # does not update. It is upgraded by hand in all three places together.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
 
   # The database image in docker-compose.yml.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
       time: "06:00"
       timezone: Europe/Budapest
     target-branch: dev

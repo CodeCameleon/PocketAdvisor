@@ -1,8 +1,8 @@
 name: ci
 
-# Phase 1 of the pipeline: static checks, Dockerfile lint, a single build of the
-# images, and the security scan of exactly those images. The unit and integration
-# test jobs are added once there are tests to run (see README section 5).
+# The pipeline: static checks, the backend and frontend unit tests, Dockerfile lint, a single
+# build of the images, and then, on exactly those images, the security scan and the integration
+# tests, which start the API image with its database and test it over HTTP (see README section 5).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
@@ -59,6 +59,43 @@ jobs:
       - name: Build with analyzers
         run: dotnet build --no-restore -c Release
 
+  backend-unit-tests:
+    name: Backend unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+          cache: true
+          cache-dependency-path: Backend/**/packages.lock.json
+      - name: Restore (locked)
+        run: dotnet restore --locked-mode
+      # The same command as README section 2.7. Only the unit test project is run here.
+      # The integration tests need the built image and run after the build. A run that
+      # discovers no tests fails, because an empty test run proves nothing.
+      - name: Run the unit tests
+        run: >-
+          dotnet test PocketAdvisor.UnitTests/PocketAdvisor.UnitTests.csproj --no-restore -c Release
+          --logger "trx;LogFileName=unit-tests.trx"
+          --results-directory TestResults
+          -- RunConfiguration.TreatNoTestsAsError=true
+      # Kept for failed runs too, so the failing tests can be read without a rerun.
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-unit-test-results-${{ github.sha }}
+          path: Backend/TestResults/
+          retention-days: 14
+          if-no-files-found: warn
+
   frontend-static:
     name: Frontend static checks
     runs-on: ubuntu-latest
@@ -70,10 +107,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # The same Node.js major version as the build stage of Frontend/Dockerfile.
-          node-version: '24'
+          # Frontend/.nvmrc holds the Node.js major version of the build stage of
+          # Frontend/Dockerfile, so CI, local development and the image use the same one.
+          node-version-file: Frontend/.nvmrc
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
       # The same commands as README section 3.4.
@@ -85,6 +123,38 @@ jobs:
         run: npm run lint
       - name: Audit production dependencies
         run: npm run audit:prod
+
+  frontend-unit-tests:
+    name: Frontend unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: Frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      # The same command as README section 3.5. ng test fails if it finds no spec
+      # files, because an empty test run proves nothing.
+      - name: Run the unit tests
+        run: npm run test:ci
+      # Kept for failed runs too, so the failing tests can be read without a rerun.
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-unit-test-results-${{ github.sha }}
+          path: Frontend/TestResults/
+          retention-days: 14
+          if-no-files-found: warn
 
   dockerfile-lint:
     name: Dockerfile lint
@@ -137,7 +207,7 @@ jobs:
 
   build:
     name: Build images
-    needs: [backend-static, frontend-static, dockerfile-lint, secret-scan, gate-tests]
+    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, gate-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -201,8 +271,9 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Stage 3: inventory and vulnerability scan of the built archives, then the
-  # security gate. Integration tests will run next to this job later.
+  # Stage 3: two independent checks of the built archives. The image scan makes an
+  # inventory and a vulnerability scan, then applies the security gate. The integration
+  # tests start the API image with a database, smoke test it, then run the full suite.
   # ---------------------------------------------------------------------------
 
   image-scan:
@@ -291,3 +362,159 @@ jobs:
           path: ${{ env.REPORT_DIR }}/
           retention-days: 14
           if-no-files-found: warn
+
+  integration-tests:
+    name: Integration tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      IMAGE: pocketadvisor-api
+      # docker-compose.yml tags the API image with APP_VERSION, so this selects the loaded archive.
+      APP_VERSION: ${{ github.sha }}
+      # Every docker compose command of the job uses the repository's file and the test override.
+      COMPOSE_FILE: docker-compose.yml:.github/integration-tests/compose.yml
+      # One Compose project per run attempt, so the clean-up only touches what this job started.
+      COMPOSE_PROJECT_NAME: pocketadvisor-tests-${{ github.run_id }}-${{ github.run_attempt }}
+      # The throwaway database of this job. Only this job's containers use these values.
+      POSTGRES_DB: PocketAdvisor
+      POSTGRES_USER: pocketadvisor_ci
+      POSTGRES_PASSWORD: ci-only-throwaway
+      POSTGRES_PORT: '5432'
+      API_PORT: '5078'
+      RESEND_STUB_PORT: '8025'
+      # The configuration of a deployment: no Swagger, no seed data, no exception details.
+      ASPNETCORE_ENVIRONMENT: Production
+      # Read by the Compose override (for the API container) and by the tests, so both agree.
+      # Every request of the run comes from the runner's address, so the limit is raised for the run.
+      POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT: '500'
+      POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS: '10'
+      # Where the tests, running on the runner host, reach the published ports of the containers.
+      POCKETADVISOR_TEST_API_URL: http://127.0.0.1:5078/
+      POCKETADVISOR_TEST_EMAIL_STUB_URL: http://127.0.0.1:8025/
+      POCKETADVISOR_TEST_DB_HOST: 127.0.0.1
+      POCKETADVISOR_TEST_DB_PORT: '5432'
+      POCKETADVISOR_TEST_DB_NAME: PocketAdvisor
+      POCKETADVISOR_TEST_DB_USERNAME: pocketadvisor_ci
+      POCKETADVISOR_TEST_DB_PASSWORD: ci-only-throwaway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+          cache: true
+          cache-dependency-path: Backend/**/packages.lock.json
+      # Built before anything is started, so the steps after the smoke test only run the tests.
+      - name: Build the tests
+        working-directory: Backend
+        run: |
+          dotnet restore --locked-mode
+          dotnet build PocketAdvisor.IntegrationTests/PocketAdvisor.IntegrationTests.csproj --no-restore -c Release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-images-${{ github.sha }}
+          path: dist/
+      # The same check as the image scan: the archive must be the one the build recorded.
+      # After loading, the tag must point to exactly the content of that archive, not to anything
+      # older. Docker reports the ID of a loaded image in a format that depends on its image store
+      # (the config digest in the classic store, the manifest digest in the containerd store), so
+      # the content is compared instead: the layers (diff IDs) listed in the image's configuration.
+      # The ID Docker reports is kept to check the running container in the same format later.
+      - name: Verify and load the API image
+        run: |
+          archive="dist/${IMAGE}.tar"
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          image_id="$(bash .github/scripts/image-config-digest.sh "${archive}")"
+          recorded_id="$(jq --raw-output --arg image "${IMAGE}" '.images[$image].image_id' dist/build-info.json)"
+          if [ "${image_id}" != "${recorded_id}" ]; then
+            echo "The archive holds ${image_id}, but the build recorded ${recorded_id}." >&2
+            exit 1
+          fi
+          config_path="$(tar --extract --to-stdout --file "${archive}" manifest.json | jq --raw-output '.[0].Config')"
+          expected="$(tar --extract --to-stdout --file "${archive}" "${config_path}" | jq --compact-output '.rootfs.diff_ids')"
+
+          docker image load --input "${archive}"
+          loaded="$(docker image inspect --format '{{json .}}' "${IMAGE}:${APP_VERSION}" | jq --compact-output '.RootFS.Layers')"
+          if [ "${loaded}" != "${expected}" ]; then
+            echo "${IMAGE}:${APP_VERSION} does not hold the content of the built ${image_id}." >&2
+            echo "Expected: ${expected}" >&2
+            echo "Loaded:   ${loaded}" >&2
+            exit 1
+          fi
+          loaded_id="$(docker image inspect --format '{{.Id}}' "${IMAGE}:${APP_VERSION}")"
+          echo "Loaded the built ${image_id} as ${loaded_id}."
+          echo "IMAGE_ID=${image_id}" >> "${GITHUB_ENV}"
+          echo "LOADED_IMAGE_ID=${loaded_id}" >> "${GITHUB_ENV}"
+      # The image has no secrets and this job uses no repository secrets, so the API gets a
+      # throwaway store. The container runs as a non-root user, so the files must be readable.
+      - name: Create a throwaway SecureStore
+        run: |
+          store_dir="${RUNNER_TEMP}/test-secure-store"
+          mkdir -p "${store_dir}"
+          dotnet run .github/integration-tests/create-test-secure-store.cs -- "${store_dir}/secrets.bin" "${store_dir}/secrets.key"
+          chmod 0644 "${store_dir}/secrets.bin" "${store_dir}/secrets.key"
+          echo "POCKETADVISOR_TEST_SECURE_STORE=${store_dir}/secrets.bin" >> "${GITHUB_ENV}"
+          echo "POCKETADVISOR_TEST_SECURE_KEY=${store_dir}/secrets.key" >> "${GITHUB_ENV}"
+      # The database and stub images are pulled explicitly, then --pull never and --no-build
+      # make sure the API runs the loaded image and nothing is built or downloaded in its place.
+      # --wait returns once the database, the stub and the API report healthy (the readiness check).
+      - name: Start the database, the Resend stub and the API
+        run: |
+          docker compose pull db resend-stub
+          docker compose up --detach --no-build --pull never --wait --wait-timeout 180 api
+      # The smoke test: a quick check that the delivered image is the one that runs and that it
+      # answers from outside its container. If it fails, the full suite is not started.
+      - name: Smoke test
+        run: |
+          container_id="$(docker compose ps --quiet api)"
+          running_id="$(docker inspect --format '{{.Image}}' "${container_id}")"
+          if [ "${running_id}" != "${LOADED_IMAGE_ID}" ]; then
+            echo "The API container runs ${running_id}, not the loaded ${LOADED_IMAGE_ID} (built as ${IMAGE_ID})." >&2
+            exit 1
+          fi
+          health="$(curl --fail --silent --show-error --max-time 10 "${POCKETADVISOR_TEST_API_URL}health")"
+          if [ "${health}" != "Healthy" ]; then
+            echo "GET /health answered '${health}' instead of 'Healthy'." >&2
+            exit 1
+          fi
+          echo "The API container runs ${running_id} (built as ${IMAGE_ID}) and reports Healthy."
+      # The same command as README section 2.8. A run that discovers no tests fails,
+      # because an empty test run proves nothing.
+      - name: Run the integration tests
+        working-directory: Backend
+        run: >-
+          dotnet test PocketAdvisor.IntegrationTests/PocketAdvisor.IntegrationTests.csproj --no-build -c Release
+          --logger "trx;LogFileName=integration-tests.trx"
+          --results-directory TestResults
+          -- RunConfiguration.TreatNoTestsAsError=true
+      # The container logs are what explains a failed test, so they are kept with the results.
+      # Saving them does not change the result of the tests.
+      - name: Save the container logs
+        if: ${{ always() }}
+        run: |
+          if [ -z "${POCKETADVISOR_TEST_SECURE_STORE:-}" ]; then
+            echo "Nothing was started, so there are no container logs."
+            exit 0
+          fi
+          mkdir -p Backend/TestResults
+          docker compose logs --no-color --timestamps > Backend/TestResults/compose.log 2>&1 \
+            || echo "Could not save the container logs." >&2
+      - name: Keep the test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-results-${{ github.sha }}
+          path: Backend/TestResults/
+          retention-days: 14
+          if-no-files-found: warn
+      # Only removes the containers, network and volume of this job's Compose project.
+      - name: Stop the containers
+        if: ${{ always() }}
+        run: |
+          if [ -z "${POCKETADVISOR_TEST_SECURE_STORE:-}" ]; then
+            echo "Nothing was started."
+            exit 0
+          fi
+          docker compose down --volumes
