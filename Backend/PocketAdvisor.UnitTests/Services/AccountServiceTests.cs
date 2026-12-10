@@ -2,7 +2,6 @@ using FluentResults;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using PocketAdvisor.Entities;
-using PocketAdvisor.Entities.ValueObjects;
 using PocketAdvisor.Enums;
 using PocketAdvisor.Requests.Accounts;
 using PocketAdvisor.Responses.Accounts;
@@ -60,7 +59,9 @@ public sealed class AccountServiceTests
             Name = name,
             Balance = balance,
             CurrencyCode = ECurrencyCode.Huf,
-            UserId = userId
+            UserId = userId,
+            IncomingTransactions = [],
+            OutgoingTransactions = []
         };
     }
 
@@ -271,7 +272,7 @@ public sealed class AccountServiceTests
             CategoryId = Guid.NewGuid(),
             FromAccountId = null,
             ToAccountId = account.Id,
-            TransactionItems = null
+            TransactionItems = []
         };
         account.IncomingTransactions = [transactionWithoutItems];
         _accounts.Seed(account);
@@ -279,6 +280,16 @@ public sealed class AccountServiceTests
         IReadOnlyList<AccountResponse> accounts = await _service.GetAccountsAsync(UserId);
 
         Assert.That(accounts.Single().CalculatedBalance, Is.EqualTo(250m));
+    }
+
+    [Test]
+    public async Task AnAccountWithoutTransactionsKeepsItsOpeningBalance()
+    {
+        _accounts.Seed(NewAccount("Wallet", UserId, balance: 123.45m));
+
+        IReadOnlyList<AccountResponse> accounts = await _service.GetAccountsAsync(UserId);
+
+        Assert.That(accounts.Single().CalculatedBalance, Is.EqualTo(123.45m));
     }
 
     [Test]

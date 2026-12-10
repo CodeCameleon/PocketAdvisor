@@ -129,6 +129,18 @@ internal abstract class InMemoryRepository<TEntity>
         return Task.FromResult(entities);
     }
 
+    /// <inheritdoc />
+    public Task<IReadOnlyList<TResult>> GetAllAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
+        Expression<Func<TEntity, TResult>> selector, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(selector);
+
+        IReadOnlyList<TResult> results = Query().Where(predicate).Select(selector).ToList();
+
+        return Task.FromResult(results);
+    }
+
     #endregion
 
     #region Update
