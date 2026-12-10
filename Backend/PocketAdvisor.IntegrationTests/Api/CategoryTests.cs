@@ -116,6 +116,50 @@ public sealed class CategoryTests
     }
 
     [Test]
+    public async Task ConcurrentRequestsCannotCreateTwoGlobalCategoriesWithTheSameName()
+    {
+        const int RequestCount = 5;
+        using TestUser user = await TestApi.CreateUserAsync();
+        using TestUser administrator = await TestApi.CreateUserAsync(EUserRole.Administrator);
+        string name = TestApi.NewName("Utilities");
+        CreateCategoryRequest request = new()
+        {
+            Name = name
+        };
+
+        Task<HttpResponseMessage>[] requests = new Task<HttpResponseMessage>[RequestCount];
+        for (int i = 0; i < RequestCount; i++)
+        {
+            requests[i] = administrator.Client.PostAsJsonAsync(Routes.GlobalCategories, request);
+        }
+
+        HttpResponseMessage[] responses = await Task.WhenAll(requests);
+
+        try
+        {
+            List<CategoryResponse> categories = await GetCategoriesAsync(user);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(
+                    responses.Count(r => r.IsSuccessStatusCode),
+                    Is.EqualTo(1)
+                );
+                Assert.That(
+                    categories.Count(c => c.Name == name),
+                    Is.EqualTo(1)
+                );
+            }
+        }
+        finally
+        {
+            foreach (HttpResponseMessage response in responses)
+            {
+                response.Dispose();
+            }
+        }
+    }
+
+    [Test]
     public async Task ANewGlobalCategoryAbsorbsThePersonalCategoriesOfTheSameNameWithTheirTransactions()
     {
         using TestUser user = await TestApi.CreateUserAsync();
