@@ -28,6 +28,11 @@ internal static class Routes
     public static readonly Uri VerifyEmail = Relative("api/users/verify-email");
 
     /// <summary>
+    /// The endpoint that sends a new email verification email.
+    /// </summary>
+    public static readonly Uri ResendVerification = Relative("api/users/resend-verification");
+
+    /// <summary>
     /// The endpoint that sends a password reset email.
     /// </summary>
     public static readonly Uri ForgotPassword = Relative("api/users/forgot-password");

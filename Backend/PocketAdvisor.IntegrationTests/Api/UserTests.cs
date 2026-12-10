@@ -151,6 +151,107 @@ public sealed class UserTests
     }
 
     [Test]
+    public async Task AResentVerificationLinkVerifiesTheEmailAddressAndRevokesTheOldOne()
+    {
+        string email = TestApi.NewEmail();
+        using HttpClient client = TestApi.CreateClient();
+        await TestApi.ExpectAsync(TestApi.RegisterAsync(client, email), HttpStatusCode.Created);
+        string oldToken = await EmailStub.GetEmailVerificationTokenAsync(email);
+
+        await TestApi.ExpectAsync(
+            client.PostAsJsonAsync(Routes.ResendVerification, new ResendVerificationRequest
+            {
+                Email = email.ToUpperInvariant()
+            }),
+            HttpStatusCode.NoContent
+        );
+        string newToken = await EmailStub.GetEmailVerificationTokenAsync(email);
+
+        using HttpResponseMessage oldAttempt = await TestApi.VerifyEmailAsync(client, oldToken);
+        await HttpAssert.HasValidationErrorAsync(
+            oldAttempt,
+            nameof(VerifyEmailRequest.Token),
+            Messages.Service("InvalidEmailVerificationToken")
+        );
+        await TestApi.ExpectAsync(
+            TestApi.VerifyEmailAsync(client, newToken),
+            HttpStatusCode.NoContent
+        );
+
+        User? user = await FindUserAsync(email);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(newToken, Is.Not.EqualTo(oldToken));
+            Assert.That(await EmailStub.CountEmailVerificationEmailsAsync(email), Is.EqualTo(2));
+            Assert.That(user?.IsEmailVerified, Is.True);
+            Assert.That(await CountTokensAsync(email, ETokenType.EmailVerification), Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task AResendVerificationRequestDoesNotRevealWhetherTheEmailAddressIsRegisteredOrVerified()
+    {
+        using TestUser verifiedUser = await TestApi.CreateUserAsync();
+        string unverifiedEmail = TestApi.NewEmail();
+        string unknownEmail = TestApi.NewEmail();
+        using HttpClient client = TestApi.CreateClient();
+        await TestApi.ExpectAsync(
+            TestApi.RegisterAsync(client, unverifiedEmail),
+            HttpStatusCode.Created
+        );
+
+        using HttpResponseMessage unverified = await client.PostAsJsonAsync(
+            Routes.ResendVerification,
+            new ResendVerificationRequest { Email = unverifiedEmail }
+        );
+        using HttpResponseMessage verified = await client.PostAsJsonAsync(
+            Routes.ResendVerification,
+            new ResendVerificationRequest { Email = verifiedUser.Email }
+        );
+        using HttpResponseMessage unknown = await client.PostAsJsonAsync(
+            Routes.ResendVerification,
+            new ResendVerificationRequest { Email = unknownEmail }
+        );
+
+        string unverifiedBody = await unverified.Content.ReadAsStringAsync();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unverified.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(verified.StatusCode, Is.EqualTo(unverified.StatusCode));
+            Assert.That(unknown.StatusCode, Is.EqualTo(unverified.StatusCode));
+            Assert.That(await verified.Content.ReadAsStringAsync(), Is.EqualTo(unverifiedBody));
+            Assert.That(await unknown.Content.ReadAsStringAsync(), Is.EqualTo(unverifiedBody));
+            Assert.That(
+                await EmailStub.CountEmailVerificationEmailsAsync(unverifiedEmail),
+                Is.EqualTo(2)
+            );
+            Assert.That(
+                await EmailStub.CountEmailVerificationEmailsAsync(verifiedUser.Email),
+                Is.EqualTo(1),
+                "Only the email of the registration may have been sent to a verified address."
+            );
+            Assert.That(await EmailStub.CountEmailVerificationEmailsAsync(unknownEmail), Is.Zero);
+        }
+    }
+
+    [Test]
+    public async Task AnInvalidResendVerificationRequestIsRejectedWithAValidationProblem()
+    {
+        using HttpClient client = TestApi.CreateClient();
+
+        using HttpResponseMessage response = await client.PostAsJsonAsync(
+            Routes.ResendVerification,
+            new ResendVerificationRequest { Email = "not-an-email-address" }
+        );
+
+        await HttpAssert.HasValidationErrorAsync(
+            response,
+            nameof(ResendVerificationRequest.Email),
+            Messages.Request("EmailInvalid")
+        );
+    }
+
+    [Test]
     public async Task APasswordResetReplacesThePasswordAndConsumesTheToken()
     {
         using TestUser user = await TestApi.CreateUserAsync();

@@ -78,6 +78,9 @@ public sealed partial class UserService
     /// </param>
     /// <param name="loginRequestValidator">The validator for the <see cref="LoginRequest" /> model.</param>
     /// <param name="refreshRequestValidator">The validator for the <see cref="RefreshRequest" /> model.</param>
+    /// <param name="resendVerificationRequestValidator">
+    /// The validator for the <see cref="ResendVerificationRequest" /> model.
+    /// </param>
     /// <param name="resetPasswordRequestValidator">
     /// The validator for the <see cref="ResetPasswordRequest" /> model.
     /// </param>
@@ -94,6 +97,7 @@ public sealed partial class UserService
         IValidator<CreateUserRequest> createUserRequestValidator,
         IValidator<ForgotPasswordRequest> forgotPasswordRequestValidator,
         IValidator<LoginRequest> loginRequestValidator, IValidator<RefreshRequest> refreshRequestValidator,
+        IValidator<ResendVerificationRequest> resendVerificationRequestValidator,
         IValidator<ResetPasswordRequest> resetPasswordRequestValidator,
         IValidator<VerifyEmailRequest> verifyEmailRequestValidator)
         : base(logger, transactionManager)
@@ -109,6 +113,7 @@ public sealed partial class UserService
         ArgumentNullException.ThrowIfNull(forgotPasswordRequestValidator);
         ArgumentNullException.ThrowIfNull(loginRequestValidator);
         ArgumentNullException.ThrowIfNull(refreshRequestValidator);
+        ArgumentNullException.ThrowIfNull(resendVerificationRequestValidator);
         ArgumentNullException.ThrowIfNull(resetPasswordRequestValidator);
         ArgumentNullException.ThrowIfNull(verifyEmailRequestValidator);
 
@@ -123,6 +128,7 @@ public sealed partial class UserService
         ForgotPasswordRequestValidator = forgotPasswordRequestValidator;
         LoginRequestValidator = loginRequestValidator;
         RefreshRequestValidator = refreshRequestValidator;
+        ResendVerificationRequestValidator = resendVerificationRequestValidator;
         ResetPasswordRequestValidator = resetPasswordRequestValidator;
         VerifyEmailRequestValidator = verifyEmailRequestValidator;
     }
@@ -185,6 +191,11 @@ public sealed partial class UserService
     /// The validator for the <see cref="RefreshRequest" /> model.
     /// </summary>
     private IValidator<RefreshRequest> RefreshRequestValidator { get; }
+
+    /// <summary>
+    /// The validator for the <see cref="ResendVerificationRequest" /> model.
+    /// </summary>
+    private IValidator<ResendVerificationRequest> ResendVerificationRequestValidator { get; }
 
     /// <summary>
     /// The validator for the <see cref="ResetPasswordRequest" /> model.
@@ -388,6 +399,43 @@ public sealed partial class UserService
     [LoggerMessage(EventId = 24, Level = LogLevel.Information,
         Message = "No user was found for the forgot password request, no password reset token was generated.")]
     private static partial void LogForgotPasswordUserNotFound(ILogger logger);
+
+    /// <summary>
+    /// Logs that a resend verification request is being processed.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    [LoggerMessage(EventId = 25, Level = LogLevel.Information, Message = "Processing resend verification request...")]
+    private static partial void LogProcessingResendVerification(ILogger logger);
+
+    /// <summary>
+    /// Logs that the resend verification request failed validation.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="errors">The validation errors of the request.</param>
+    [LoggerMessage(EventId = 26, Level = LogLevel.Warning,
+        Message = "Validation failed for ResendVerificationRequest: {Errors}")]
+    private static partial void LogResendVerificationRequestInvalid(ILogger logger,
+        IEnumerable<FluentValidation.Results.ValidationFailure> errors);
+
+    /// <summary>
+    /// Logs that no unverified user was found for the resend verification request,
+    /// so no email verification token was generated.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    [LoggerMessage(EventId = 27, Level = LogLevel.Information,
+        Message = "No unverified user was found for the resend verification request, " +
+                  "no email verification token was generated.")]
+    private static partial void LogResendVerificationUserNotFound(ILogger logger);
+
+    /// <summary>
+    /// Logs that a new email verification token was generated, replacing the previous ones.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="replacedTokenCount">The number of previous email verification tokens that were deleted.</param>
+    [LoggerMessage(EventId = 28, Level = LogLevel.Information,
+        Message = "New email verification token generated successfully, " +
+                  "{ReplacedTokenCount} previous token(s) replaced.")]
+    private static partial void LogEmailVerificationTokenRegenerated(ILogger logger, int replacedTokenCount);
 
     #endregion
 
@@ -704,6 +752,68 @@ public sealed partial class UserService
             RefreshToken = generatedRefreshToken.Plain,
             RefreshTokenExpiryAt = newRefreshToken.ExpiryAt
         });
+    }
+
+    #endregion
+
+    #region ResendVerificationAsync
+
+    /// <inheritdoc />
+    public async Task<Result> ResendVerificationAsync(ResendVerificationRequest request)
+    {
+        LogProcessingResendVerification(Logger);
+
+        ValidationResult validationResult = await ResendVerificationRequestValidator.ValidateAsync(request);
+
+        if (!validationResult.IsValid)
+        {
+            LogResendVerificationRequestInvalid(Logger, validationResult.Errors);
+
+            return Result.Fail(validationResult.Errors.ToErrorList());
+        }
+
+        string normalizedEmail = request.Email!.Trim().ToLowerInvariant();
+
+        User? user = await UserRepository.GetSingleOrDefaultAsync(
+            u => u.Email == normalizedEmail
+        );
+
+        if (user is null || user.IsEmailVerified)
+        {
+            LogResendVerificationUserNotFound(Logger);
+
+            return Result.Ok();
+        }
+
+        await TransactionManager.BeginTransactionAsync();
+
+        IReadOnlyList<Token> previousTokens = await TokenRepository.GetAllAsync(
+            t => t.UserId == user.Id && t.Type == ETokenType.EmailVerification
+        );
+
+        foreach (Token previousToken in previousTokens)
+        {
+            TokenRepository.Delete(previousToken);
+        }
+
+        GeneratedToken generatedToken = GenerateToken(TokenSecretsOptions.Value.EmailVerification);
+
+        Token token = new()
+        {
+            Hash = generatedToken.Hash,
+            ExpiryAt = DateTime.UtcNow.AddHours(TokenExpirationsOptions.Value.EmailVerificationHours),
+            Type = ETokenType.EmailVerification,
+            UserId = user.Id
+        };
+        await TokenRepository.CreateAsync(token);
+
+        await TransactionManager.CommitTransactionAsync();
+
+        LogEmailVerificationTokenRegenerated(Logger, previousTokens.Count);
+
+        await EmailClient.SendEmailVerificationAsync(user.Email, generatedToken.Plain);
+
+        return Result.Ok();
     }
 
     #endregion
