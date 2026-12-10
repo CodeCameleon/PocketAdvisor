@@ -37,6 +37,9 @@ export class VerifyEmail {
   readonly success = signal(false);
   readonly errorMessage = signal('');
 
+  /** Whether the page was opened from a verification link, rather than to request a new one. */
+  readonly hasToken = signal(true);
+
   /** The form for requesting a new verification link when the current one cannot be used. */
   readonly resendForm = this.fb.nonNullable.group({
     email: [''],
@@ -49,6 +52,13 @@ export class VerifyEmail {
   constructor() {
     afterNextRender(() => {
       const token = decodeURIComponent(this.route.snapshot.queryParamMap.get('token') ?? '');
+
+      // Without a token there is nothing to verify: the page only offers a new link.
+      if (!token) {
+        this.hasToken.set(false);
+        this.loading.set(false);
+        return;
+      }
 
       this.userService.verifyEmail({ token }).subscribe({
         next: () => {

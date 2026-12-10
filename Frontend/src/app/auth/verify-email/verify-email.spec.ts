@@ -82,12 +82,23 @@ describe('VerifyEmail', () => {
 
   it('shows the generic message when the error has no details', async () => {
     const component = await render(
-      null,
+      'broken',
       throwError(() => httpError(500)),
     );
 
-    expect(userService.verifyEmail).toHaveBeenCalledWith({ token: '' });
     expect(component.errorMessage()).toBe('An unexpected error occurred. Please try again.');
+  });
+
+  it('only offers a new link when it is opened without a token', async () => {
+    const fixture = await renderFixture(null, of(undefined));
+    const component = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(userService.verifyEmail).not.toHaveBeenCalled();
+    expect(component.hasToken()).toBe(false);
+    expect(component.loading()).toBe(false);
+    expect(element.querySelector('.error-banner')).toBeNull();
+    expect(findSendNewLinkButton(fixture)).not.toBeNull();
   });
 
   it('offers a new link only when the link could not be used', async () => {

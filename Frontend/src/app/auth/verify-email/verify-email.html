@@ -12,13 +12,15 @@
       <span> Your email address has been verified. You can now sign in. </span>
     </div>
   } @else {
-    <div class="error-banner">
-      <mat-icon>error_outline</mat-icon>
+    @if (hasToken()) {
+      <div class="error-banner">
+        <mat-icon>error_outline</mat-icon>
 
-      <span>
-        {{ errorMessage() }}
-      </span>
-    </div>
+        <span>
+          {{ errorMessage() }}
+        </span>
+      </div>
+    }
 
     @if (resendSubmitted()) {
       <div class="success-banner">
@@ -31,8 +33,12 @@
       </div>
     } @else {
       <p class="instruction-text">
-        If your link has expired or was already used, enter your email address and we'll send you a
-        new one.
+        @if (hasToken()) {
+          If your link has expired or was already used, enter your email address and we'll send you
+          a new one.
+        } @else {
+          Enter your email address and we'll send you a new verification link.
+        }
       </p>
 
       <form [formGroup]="resendForm" (ngSubmit)="onResend()" novalidate class="auth-form">

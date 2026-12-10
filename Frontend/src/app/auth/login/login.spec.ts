@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { SessionService } from '../../core/services/session';
 import { httpError } from '../../../testing/test-helpers';
 
 describe('Login', () => {
+  let fixture: ComponentFixture<Login>;
   let component: Login;
   let navigate: ReturnType<typeof vi.spyOn>;
   const sessionService = { login: vi.fn() };
@@ -20,10 +21,18 @@ describe('Login', () => {
       providers: [provideRouter([]), { provide: SessionService, useValue: sessionService }],
     });
     navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    const fixture = TestBed.createComponent(Login);
+    fixture = TestBed.createComponent(Login);
     fixture.detectChanges();
     component = fixture.componentInstance;
     component.form.setValue({ email: 'a@b.hu', password: 'Secret123!' });
+  });
+
+  it('links to the page that sends a new verification email', () => {
+    const link = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLAnchorElement>('a'),
+    ).find((a) => a.textContent?.includes("Didn't get the verification email?"));
+
+    expect(link?.getAttribute('href')).toBe('/auth/verify-email');
   });
 
   it('logs in with the entered credentials and opens the accounts page', () => {
