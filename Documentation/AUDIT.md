@@ -9,19 +9,6 @@ before the hardening sprint. Issues are grouped by severity and area.
 
 ## Medium
 
-### `GetAccountsAsync` loads all transactions into memory
-
-**File:** `Backend/PocketAdvisor.Domain/Services/AccountService.cs`
-
-Balance calculation iterates over all transactions fetched into memory. For accounts with
-many transactions this causes unbounded memory usage and slow queries.
-
-**Recommendation:** Replace the in-memory summation with a SQL aggregation:
-`SUM(CASE WHEN type = 'Credit' THEN amount ELSE -amount END)` via a raw query or
-EF Core's `GroupBy` + `Sum`.
-
----
-
 ### `Categories` unique index allows duplicate global category names
 
 **File:** EF Core migration / `PocketAdvisorDbContext`
