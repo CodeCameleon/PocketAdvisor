@@ -19,7 +19,7 @@ public partial class GlobalCategoryNamesUnique
         migrationBuilder.CreateIndex(
             name: "IX_Categories_Name_UserId",
             table: "Categories",
-            columns: new[] { "Name", "UserId" },
+            columns: ["Name", "UserId"],
             unique: true
         ).Annotation("Npgsql:NullsDistinct", false);
     }
@@ -35,7 +35,7 @@ public partial class GlobalCategoryNamesUnique
         migrationBuilder.CreateIndex(
             name: "IX_Categories_Name_UserId",
             table: "Categories",
-            columns: new[] { "Name", "UserId" },
+            columns: ["Name", "UserId"],
             unique: true
         );
     }
