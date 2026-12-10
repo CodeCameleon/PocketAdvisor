@@ -9,23 +9,6 @@ before the hardening sprint. Issues are grouped by severity and area.
 
 ## Medium
 
-### `Categories` unique index allows duplicate global category names
-
-**File:** EF Core migration / `PocketAdvisorDbContext`
-
-The unique index on `(Name, UserId)` uses standard `NULL` semantics: two rows with
-`UserId IS NULL` (global categories) are considered distinct, so duplicate global category
-names are possible at the database level.
-
-**Recommendation:** Add `NULLS NOT DISTINCT` to the index definition (PostgreSQL 15+):
-
-```sql
-CREATE UNIQUE INDEX ix_categories_name_userid
-ON "Categories" ("Name", "UserId") NULLS NOT DISTINCT;
-```
-
----
-
 ### Cross-currency transfers not validated
 
 **File:** Transaction creation logic

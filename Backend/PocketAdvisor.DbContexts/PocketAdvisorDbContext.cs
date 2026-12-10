@@ -82,7 +82,9 @@ public sealed class PocketAdvisorDbContext
 
         modelBuilder.Entity<Category>(entity =>
         {
-            entity.HasIndex(c => new { c.Name, c.UserId }).IsUnique();
+            entity.HasIndex(c => new { c.Name, c.UserId })
+                .IsUnique()
+                .AreNullsDistinct(false);
             entity.HasOne(c => c.User)
                 .WithMany(u => u.Categories)
                 .HasForeignKey(c => c.UserId)
