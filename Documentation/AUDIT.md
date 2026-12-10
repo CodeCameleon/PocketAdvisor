@@ -9,19 +9,6 @@ before the hardening sprint. Issues are grouped by severity and area.
 
 ## Medium
 
-### `GetAccountsAsync` loads all transactions into memory
-
-**File:** `Backend/PocketAdvisor.Domain/Services/AccountService.cs`
-
-Balance calculation iterates over all transactions fetched into memory. For accounts with
-many transactions this causes unbounded memory usage and slow queries.
-
-**Recommendation:** Replace the in-memory summation with a SQL aggregation:
-`SUM(CASE WHEN type = 'Credit' THEN amount ELSE -amount END)` via a raw query or
-EF Core's `GroupBy` + `Sum`.
-
----
-
 ### `Categories` unique index allows duplicate global category names
 
 **File:** EF Core migration / `PocketAdvisorDbContext`
@@ -59,15 +46,3 @@ new one. The registration flow is a dead end in that scenario.
 **Recommendation:** Add `POST /api/users/resend-verification` that accepts the email
 address and issues a new token, with rate limiting to prevent abuse.
 
----
-
-## Low
-
-### Zero automated tests
-
-No `.spec.ts` files exist in the Angular project and no xUnit/NUnit test project exists
-in the Backend solution. There is no CI configuration (`.github/workflows/`).
-
-**Recommendation:** Add at minimum integration tests for the authentication and account
-endpoints (WebApplicationFactory), and component tests for the session service. Set up
-a GitHub Actions workflow that runs tests on every pull request.
