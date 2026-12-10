@@ -43,6 +43,15 @@ LABEL org.opencontainers.image.title="PocketAdvisor API" \
 ENV APP_VERSION=$APP_VERSION \
     ASPNETCORE_HTTP_PORTS=8080
 
+# Upgrade every package of the base image to its newest release in the Ubuntu
+# repository, the same way the frontend image runs apk upgrade. This picks up fixes
+# such as CVE-2026-136270 (glibc, fixed in 2.43-2ubuntu2.8) as soon as Ubuntu
+# publishes them, without waiting for a rebuilt aspnet:11.0 image. No new packages
+# are installed, and the apt lists are removed so they do not end up in the layer.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY --from=build /app/publish .
 

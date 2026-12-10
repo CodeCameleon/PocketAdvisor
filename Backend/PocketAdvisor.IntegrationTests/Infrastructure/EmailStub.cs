@@ -55,6 +55,22 @@ internal static class EmailStub
 
     #endregion
 
+    #region CountPasswordResetEmailsAsync
+
+    /// <summary>
+    /// Counts the password reset emails sent to the given address.
+    /// </summary>
+    /// <param name="email">The email address.</param>
+    /// <returns>The number of password reset emails.</returns>
+    public static async Task<int> CountPasswordResetEmailsAsync(string email)
+    {
+        List<string> links = await GetLinksAsync(email, PasswordResetPath);
+
+        return links.Count;
+    }
+
+    #endregion
+
     #region GetEmailVerificationTokenAsync
 
     /// <summary>

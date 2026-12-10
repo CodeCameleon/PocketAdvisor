@@ -7,21 +7,6 @@ before the hardening sprint. Issues are grouped by severity and area.
 
 ---
 
-## High
-
-### User enumeration in `ForgotPasswordAsync`
-
-**File:** `Backend/PocketAdvisor.Domain/Services/UserService.cs`
-
-When a non-existent email is submitted to `POST /api/users/forgot-password`, the endpoint
-returns a distinct error (user not found). An attacker can use this to enumerate valid
-email addresses by observing whether the response is a 404 or a success.
-
-**Recommendation:** Always return `200 OK` with a generic "if that email exists, a reset
-link has been sent" message, regardless of whether the user was found.
-
----
-
 ## Medium
 
 ### `GetAccountsAsync` loads all transactions into memory

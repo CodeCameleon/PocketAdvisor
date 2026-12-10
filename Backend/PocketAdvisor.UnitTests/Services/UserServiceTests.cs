@@ -715,14 +715,16 @@ public sealed class UserServiceTests
     }
 
     [Test]
-    public async Task NoResetTokenIsCreatedForAnUnknownEmail()
+    public async Task AnUnknownEmailSucceedsWithoutCreatingAResetTokenOrSendingAnEmail()
     {
         SeedUser("user@example.com");
 
-        await _service.ForgotPasswordAsync(new()
+        Result result = await _service.ForgotPasswordAsync(new()
         {
             Email = "nobody@example.com"
         });
+
+        ResultAssert.IsSuccess(result);
 
         using (Assert.EnterMultipleScope())
         {

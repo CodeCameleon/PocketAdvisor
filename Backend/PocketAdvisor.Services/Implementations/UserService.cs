@@ -381,6 +381,14 @@ public sealed partial class UserService
     [LoggerMessage(EventId = 23, Level = LogLevel.Information, Message = "Email address verified successfully.")]
     private static partial void LogEmailVerified(ILogger logger);
 
+    /// <summary>
+    /// Logs that no user was found for the forgot password request, so no reset token was generated.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    [LoggerMessage(EventId = 24, Level = LogLevel.Information,
+        Message = "No user was found for the forgot password request, no password reset token was generated.")]
+    private static partial void LogForgotPasswordUserNotFound(ILogger logger);
+
     #endregion
 
     #region GenerateToken
@@ -488,9 +496,9 @@ public sealed partial class UserService
 
         if (user is null)
         {
-            return Result.Fail(
-                CreateError(ValidationMessages.UserNotFound, nameof(request.Email))
-            );
+            LogForgotPasswordUserNotFound(Logger);
+
+            return Result.Ok();
         }
 
         await TransactionManager.BeginTransactionAsync();

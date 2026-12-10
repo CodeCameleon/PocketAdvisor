@@ -8,6 +8,12 @@
         "resolved": "4.0.0",
         "contentHash": "wKfdLvDnDVhXlSreU7u/NFNHH6EfoOhAloEID4ePAyk+ZliowKZJvX+aCL4hxhFc9Jj74t62amS4LyOYTjXGCg=="
       },
+      "Microsoft.Bcl.Cryptography": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "FC0dFwWQH1P+oaCaHLT0pBYqzkHxEK0O7Ad1faVKx480/BFVw1t3a7q5pmWPVH/DqOsV8F+G+/BViy4oisbTAg=="
+      },
       "Microsoft.Extensions.Http": {
         "type": "Direct",
         "requested": "[11.0.0, )",
@@ -171,11 +177,6 @@
         "resolved": "2.3.10",
         "contentHash": "AktSafL1PkmbIoG0nx7van7bcvEvxnS4WBrIDaKvNr3uBxEj3epgT3DLbxIT1IjZKrubaV1xasXASdyaKSJlMA=="
       },
-      "Microsoft.Bcl.Cryptography": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
-      },
       "Microsoft.EntityFrameworkCore.Analyzers": {
         "type": "Transitive",
         "resolved": "11.0.0",
@@ -302,7 +303,7 @@
           "Microsoft.AspNetCore.WebUtilities": "[11.0.0, )",
           "Microsoft.EntityFrameworkCore": "[11.0.0, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[11.0.0, )",
-          "PocketAdvisor.Entities": "[1.0.0, )",
+          "PocketAdvisor.Entities": "[0.3.0, )",
           "System.Security.Cryptography.Xml": "[11.0.0, )"
         }
       },
@@ -310,7 +311,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Abstractions": "[11.0.0, )",
-          "PocketAdvisor.Enums": "[1.0.0, )"
+          "PocketAdvisor.Enums": "[0.3.0, )"
         }
       },
       "pocketadvisor.enums": {
@@ -319,20 +320,20 @@
       "pocketadvisor.repositories": {
         "type": "Project",
         "dependencies": {
-          "PocketAdvisor.DbContexts": "[1.0.0, )"
+          "PocketAdvisor.DbContexts": "[0.3.0, )"
         }
       },
       "pocketadvisor.requests": {
         "type": "Project",
         "dependencies": {
           "FluentValidation": "[12.1.1, )",
-          "PocketAdvisor.Repositories": "[1.0.0, )"
+          "PocketAdvisor.Repositories": "[0.3.0, )"
         }
       },
       "pocketadvisor.responses": {
         "type": "Project",
         "dependencies": {
-          "PocketAdvisor.Enums": "[1.0.0, )"
+          "PocketAdvisor.Enums": "[0.3.0, )"
         }
       },
       "FluentValidation": {

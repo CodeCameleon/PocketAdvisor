@@ -201,4 +201,36 @@ public sealed class UserTests
             Messages.Service("InvalidPasswordResetToken")
         );
     }
+
+    [Test]
+    public async Task APasswordResetRequestDoesNotRevealWhetherTheEmailAddressIsRegistered()
+    {
+        using TestUser user = await TestApi.CreateUserAsync();
+        using HttpClient client = TestApi.CreateClient();
+        string unknownEmail = TestApi.NewEmail();
+
+        using HttpResponseMessage known = await client.PostAsJsonAsync(
+            Routes.ForgotPassword,
+            new ForgotPasswordRequest { Email = user.Email }
+        );
+        using HttpResponseMessage unknown = await client.PostAsJsonAsync(
+            Routes.ForgotPassword,
+            new ForgotPasswordRequest { Email = unknownEmail }
+        );
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(known.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(unknown.StatusCode, Is.EqualTo(known.StatusCode));
+            Assert.That(
+                await unknown.Content.ReadAsStringAsync(),
+                Is.EqualTo(await known.Content.ReadAsStringAsync())
+            );
+            Assert.That(await EmailStub.CountPasswordResetEmailsAsync(unknownEmail), Is.Zero);
+            Assert.That(
+                await EmailStub.CountPasswordResetEmailsAsync(user.Email),
+                Is.EqualTo(1)
+            );
+        }
+    }
 }
