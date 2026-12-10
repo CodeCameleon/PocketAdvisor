@@ -249,6 +249,7 @@ The refresh token never appears in a request or response body. It is exchanged o
 | POST | `/api/users` | None | Register a new user; triggers verification email |
 | POST | `/api/users/verify-email` | None | Verify email using a one-time token |
 | POST | `/api/users/forgot-password` | None | Send a password-reset email |
+| POST | `/api/users/resend-verification` | None | Send a new verification email, revoking the earlier links |
 | POST | `/api/users/reset-password` | None | Reset password using a one-time token |
 
 ### Accounts
@@ -335,7 +336,7 @@ The anonymous authentication endpoints are protected by the ASP.NET Core rate li
 
 | Policy | Endpoints | Default limit |
 |---|---|---|
-| `PocketAdvisorAuthenticationRateLimiterPolicy` | `POST /api/sessions/login`, and every `/api/users` endpoint (register, verify-email, forgot-password, reset-password) | 5 requests / 60 s |
+| `PocketAdvisorAuthenticationRateLimiterPolicy` | `POST /api/sessions/login`, and every `/api/users` endpoint (register, verify-email, forgot-password, resend-verification, reset-password) | 5 requests / 60 s |
 | `PocketAdvisorRefreshRateLimiterPolicy` | `POST /api/sessions/refresh`, `POST /api/sessions/logout` | 30 requests / 60 s |
 
 The refresh endpoint is more permissive because the Angular interceptor calls it automatically whenever a JWT expires, so several users sharing a single NAT address would otherwise exhaust a strict limit through normal use. The limits are read from the `RateLimiting` section of `appsettings.json` at startup, where a missing or non-positive value aborts startup. The window is divided into six segments, and queueing is disabled so that excess requests are rejected immediately rather than delayed.
