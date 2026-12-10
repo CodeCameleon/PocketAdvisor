@@ -72,6 +72,29 @@ public sealed class UserController
 
     #endregion
 
+    #region ResendVerificationAsync
+
+    /// <summary>
+    /// Sends a new email verification email to the user with the given email address asynchronously.
+    /// </summary>
+    /// <param name="request">The email address of the user requesting a new verification email.</param>
+    [HttpPost("resend-verification")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResendVerificationAsync([FromBody] ResendVerificationRequest request)
+    {
+        Result result = await Service.ResendVerificationAsync(request);
+
+        if (result.IsFailed)
+        {
+            return BadRequest(result.Errors);
+        }
+
+        return NoContent();
+    }
+
+    #endregion
+
     #region ResetPasswordAsync
 
     /// <summary>

@@ -23,6 +23,8 @@ public sealed class UserRequestValidatorTests
 
     private readonly RefreshRequestValidator _refreshValidator = new();
 
+    private readonly ResendVerificationRequestValidator _resendVerificationValidator = new();
+
     private readonly ResetPasswordRequestValidator _resetPasswordValidator = new();
 
     private readonly VerifyEmailRequestValidator _verifyEmailValidator = new();
@@ -297,6 +299,39 @@ public sealed class UserRequestValidatorTests
         }).ShouldHaveValidationErrorFor(r =>
             r.Email
         ).WithErrorMessage(Messages.Request(expectedMessage));
+    }
+
+    [Test]
+    public void AValidResendVerificationRequestPasses()
+    {
+        _resendVerificationValidator.TestValidate(new ResendVerificationRequest
+        {
+            Email = ValidEmail
+        }).ShouldNotHaveAnyValidationErrors();
+    }
+
+    [TestCase(null, "EmailRequired")]
+    [TestCase("", "EmailRequired")]
+    [TestCase("not-an-email", "EmailInvalid")]
+    public void TheResendVerificationRequestNeedsAValidEmail(string? email, string expectedMessage)
+    {
+        _resendVerificationValidator.TestValidate(new ResendVerificationRequest
+        {
+            Email = email
+        }).ShouldHaveValidationErrorFor(r =>
+            r.Email
+        ).WithErrorMessage(Messages.Request(expectedMessage));
+    }
+
+    [Test]
+    public void AnEmailLongerThanOneHundredCharactersIsRejectedForResendVerification()
+    {
+        _resendVerificationValidator.TestValidate(new ResendVerificationRequest
+        {
+            Email = EmailOfLength(101)
+        }).ShouldHaveValidationErrorFor(r =>
+            r.Email
+        ).WithErrorMessage(Messages.Request("EmailTooLong"));
     }
 
     [Test]

@@ -41,6 +41,15 @@ describe('UserService', () => {
     req.flush(null);
   });
 
+  it('requests a new verification email', () => {
+    service.resendVerification({ email: 'a@b.hu' }).subscribe();
+
+    const req = http.expectOne(`${base}/resend-verification`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ email: 'a@b.hu' });
+    req.flush(null);
+  });
+
   it('resets the password with the token from the email', () => {
     const request = { token: 'tok', password: 'New123!', confirmPassword: 'New123!' };
 

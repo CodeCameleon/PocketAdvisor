@@ -18,14 +18,3 @@ currencies without any validation or conversion. This silently produces incorrec
 
 **Recommendation:** Either reject cross-currency transfers with a `400 Bad Request`, or
 implement a conversion step using a stored or fetched exchange rate.
-
----
-
-### No "resend verification email" endpoint
-
-A user who loses the verification email or whose token expires has no way to request a
-new one. The registration flow is a dead end in that scenario.
-
-**Recommendation:** Add `POST /api/users/resend-verification` that accepts the email
-address and issues a new token, with rate limiting to prevent abuse.
-
