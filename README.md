@@ -3,6 +3,18 @@
 [![CI on main](https://img.shields.io/github/actions/workflow/status/CodeCameleon/PocketAdvisor/ci.yml?branch=main&event=push&label=CI%20%C2%B7%20main&logo=github)](https://github.com/CodeCameleon/PocketAdvisor/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 [![CI on dev](https://img.shields.io/github/actions/workflow/status/CodeCameleon/PocketAdvisor/ci.yml?branch=dev&event=push&label=CI%20%C2%B7%20dev&logo=github)](https://github.com/CodeCameleon/PocketAdvisor/actions/workflows/ci.yml?query=branch%3Adev+event%3Apush)
 
+[![Latest release](https://img.shields.io/github/v/tag/CodeCameleon/PocketAdvisor?sort=semver&label=release&logo=semanticrelease)](https://github.com/CodeCameleon/PocketAdvisor/tags)
+[![License](https://img.shields.io/github/license/CodeCameleon/PocketAdvisor)](LICENSE)
+
+[![.NET SDK](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FCodeCameleon%2FPocketAdvisor%2Fmain%2FBackend%2Fglobal.json&query=%24.sdk.version&label=.NET%20SDK&logo=dotnet&color=512BD4)](Backend/global.json)
+[![TypeScript](https://img.shields.io/github/package-json/dependency-version/CodeCameleon/PocketAdvisor/dev/typescript?filename=Frontend%2Fpackage.json&logo=typescript&color=3178C6)](Frontend/package.json)
+![PostgreSQL 19](https://img.shields.io/badge/PostgreSQL-19-4169E1?logo=postgresql&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+
+![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
+![Dockerfile lint: hadolint](https://img.shields.io/badge/Dockerfile%20lint-hadolint-2496ED?logo=docker&logoColor=white)
+![Actions pinned by SHA](https://img.shields.io/badge/actions-pinned%20by%20SHA-2088FF?logo=githubactions&logoColor=white)
+
 A personal finance management web app for tracking income, expenses, and transfers across multiple accounts.
 
 ## Prerequisites
