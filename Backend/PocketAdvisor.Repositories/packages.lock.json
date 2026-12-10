@@ -194,7 +194,7 @@
           "Microsoft.AspNetCore.WebUtilities": "[11.0.0, )",
           "Microsoft.EntityFrameworkCore": "[11.0.0, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[11.0.0, )",
-          "PocketAdvisor.Entities": "[1.0.0, )",
+          "PocketAdvisor.Entities": "[0.3.0, )",
           "System.Security.Cryptography.Xml": "[11.0.0, )"
         }
       },
@@ -202,7 +202,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Abstractions": "[11.0.0, )",
-          "PocketAdvisor.Enums": "[1.0.0, )"
+          "PocketAdvisor.Enums": "[0.3.0, )"
         }
       },
       "pocketadvisor.enums": {
