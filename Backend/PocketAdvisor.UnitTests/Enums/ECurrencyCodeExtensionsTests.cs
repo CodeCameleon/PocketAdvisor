@@ -36,4 +36,56 @@ public sealed class ECurrencyCodeExtensionsTests
             }
         }
     }
+
+    [TestCase("HUF", ECurrencyCode.Huf)]
+    [TestCase("eur", ECurrencyCode.Eur)]
+    [TestCase("Usd", ECurrencyCode.Usd)]
+    public void AnIsoCodeIsParsedRegardlessOfItsCase(string isoCode, ECurrencyCode expectedCurrencyCode)
+    {
+        bool parsed = isoCode.TryParseCurrencyCode(out ECurrencyCode currencyCode);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(parsed, Is.True);
+            Assert.That(currencyCode, Is.EqualTo(expectedCurrencyCode));
+        }
+    }
+
+    [Test]
+    [SetCulture("tr-TR")]
+    [SetUICulture("tr-TR")]
+    public void EveryIsoCodeIsParsedBackToItsCurrencyInAnyCulture()
+    {
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (ECurrencyCode currencyCode in Enum.GetValues<ECurrencyCode>())
+            {
+                bool parsed = currencyCode.GetIsoCode().TryParseCurrencyCode(out ECurrencyCode result);
+
+                Assert.That(parsed, Is.True, currencyCode.ToString());
+                Assert.That(result, Is.EqualTo(currencyCode), currencyCode.ToString());
+            }
+        }
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("HU")]
+    [TestCase("HUFF")]
+    [TestCase("978")]
+    [TestCase("8")]
+    [TestCase("HUF,EUR")]
+    [TestCase(" HUF")]
+    [TestCase("XAU")]
+    [TestCase("HÜF")]
+    public void AnInvalidOrUnsupportedIsoCodeIsRejected(string? isoCode)
+    {
+        bool parsed = isoCode.TryParseCurrencyCode(out ECurrencyCode currencyCode);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(parsed, Is.False);
+            Assert.That(currencyCode, Is.Default);
+        }
+    }
 }

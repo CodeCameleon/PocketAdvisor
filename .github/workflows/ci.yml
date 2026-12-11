@@ -459,10 +459,10 @@ jobs:
           echo "POCKETADVISOR_TEST_SECURE_KEY=${store_dir}/secrets.key" >> "${GITHUB_ENV}"
       # The database and stub images are pulled explicitly, then --pull never and --no-build
       # make sure the API runs the loaded image and nothing is built or downloaded in its place.
-      # --wait returns once the database, the stub and the API report healthy (the readiness check).
-      - name: Start the database, the Resend stub and the API
+      # --wait returns once the database, the stubs and the API report healthy (the readiness check).
+      - name: Start the database, the stubs and the API
         run: |
-          docker compose pull db resend-stub
+          docker compose pull db resend-stub exchange-rate-stub
           docker compose up --detach --no-build --pull never --wait --wait-timeout 180 api
       # The smoke test: a quick check that the delivered image is the one that runs and that it
       # answers from outside its container. If it fails, the full suite is not started.

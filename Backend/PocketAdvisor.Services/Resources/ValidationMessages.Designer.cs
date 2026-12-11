@@ -105,6 +105,15 @@ namespace PocketAdvisor.Services.Resources {
         }
         
         /// <summary>
+        ///     Looks up a localized string similar to The exchange rates could not be fetched from the external source.
+        /// </summary>
+        internal static string ExchangeRatesUnavailable {
+            get {
+                return ResourceManager.GetString("ExchangeRatesUnavailable", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///     Looks up a localized string similar to The provided credentials are invalid.
         /// </summary>
         internal static string InvalidCredentials {

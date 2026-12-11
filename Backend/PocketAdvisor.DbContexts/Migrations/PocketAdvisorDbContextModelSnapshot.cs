@@ -16,7 +16,7 @@ partial class PocketAdvisorDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210115749_GlobalCategoryNamesUnique";
+    public override string LastMigrationId => "20261210200404_AddExchangeRates";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -82,6 +82,26 @@ partial class PocketAdvisorDbContextModelSnapshot : ModelSnapshot
                 NpgsqlIndexBuilderExtensions.AreNullsDistinct(index, false);
 
                 b.ToTable("Categories");
+            });
+
+        modelBuilder.Entity("PocketAdvisor.Entities.ExchangeRate", b =>
+            {
+                b.Property<int>("Base")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Target")
+                    .HasColumnType("integer");
+
+                b.Property<DateOnly>("Date")
+                    .HasColumnType("date");
+
+                b.Property<decimal>("Rate")
+                    .HasPrecision(18, 6)
+                    .HasColumnType("numeric(18,6)");
+
+                b.HasKey("Base", "Target", "Date");
+
+                b.ToTable("ExchangeRates");
             });
 
         modelBuilder.Entity("PocketAdvisor.Entities.Item", b =>

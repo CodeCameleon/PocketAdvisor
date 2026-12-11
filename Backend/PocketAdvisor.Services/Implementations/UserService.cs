@@ -492,7 +492,7 @@ public sealed partial class UserService
             PasswordHash = string.Empty,
             Role = EUserRole.User
         };
-        user.PasswordHash = PasswordHasher.HashPassword(user, request.Password);
+        user.PasswordHash = PasswordHasher.HashPassword(user, request.Password!);
 
         await UserRepository.CreateAsync(user);
 

@@ -17,6 +17,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddScoped<IAccountRepository, AccountRepository>();
         services.AddScoped<ICategoryRepository, CategoryRepository>();
+        services.AddScoped<IExchangeRateRepository, ExchangeRateRepository>();
         services.AddScoped<IItemRepository, ItemRepository>();
         services.AddScoped<ITokenRepository, TokenRepository>();
         services.AddScoped<ITransactionItemRepository, TransactionItemRepository>();

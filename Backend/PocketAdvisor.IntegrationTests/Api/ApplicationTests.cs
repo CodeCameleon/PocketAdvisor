@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
+using PocketAdvisor.Entities;
+using PocketAdvisor.Enums;
 using PocketAdvisor.IntegrationTests.Infrastructure;
 
 namespace PocketAdvisor.IntegrationTests.Api;
@@ -66,5 +68,28 @@ public sealed class ApplicationTests
         );
 
         Assert.That(hasSeedUser, Is.False, "The demo data must only be seeded in Development.");
+    }
+
+    [Test]
+    public async Task TheWorkerStoresTheExchangeRatesOfTheExternalSource()
+    {
+        IReadOnlyList<ExchangeRate> rates = await TestExchangeRates.WaitUntilStoredAsync();
+
+        DateOnly newest = rates.Max(er => er.Date);
+        Dictionary<ECurrencyCode, decimal> newestRates = rates
+            .Where(er => er.Date == newest)
+            .ToDictionary(er => er.Target, er => er.Rate);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                newest.DayOfWeek,
+                Is.Not.EqualTo(DayOfWeek.Saturday).And.Not.EqualTo(DayOfWeek.Sunday)
+            );
+            Assert.That(newestRates, Has.Count.EqualTo(3));
+            Assert.That(newestRates[ECurrencyCode.Huf], Is.EqualTo(TestExchangeRates.EuroToForint));
+            Assert.That(newestRates[ECurrencyCode.Usd], Is.EqualTo(TestExchangeRates.EuroToDollar));
+            Assert.That(newestRates[ECurrencyCode.Gbp], Is.EqualTo(TestExchangeRates.EuroToPound));
+        }
     }
 }
