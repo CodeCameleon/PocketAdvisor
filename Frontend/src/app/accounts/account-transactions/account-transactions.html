@@ -146,7 +146,7 @@
                     <span class="item-price">
                       @if (account()) {
                         {{
-                          item.totalPrice
+                          itemPrice(tx, item.totalPrice)
                             | currency
                               : currencyAlpha(account()!.currencyCode)
                               : 'symbol-narrow'

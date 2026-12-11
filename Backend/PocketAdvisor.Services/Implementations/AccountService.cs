@@ -7,6 +7,7 @@ using PocketAdvisor.Entities;
 using PocketAdvisor.Repositories.Interfaces;
 using PocketAdvisor.Requests.Accounts;
 using PocketAdvisor.Responses.Accounts;
+using PocketAdvisor.Services.Constants;
 using PocketAdvisor.Services.Extensions;
 using PocketAdvisor.Services.Interfaces;
 using PocketAdvisor.Services.Resources;
@@ -264,8 +265,10 @@ public sealed partial class AccountService
                 Name = a.Name,
                 CalculatedBalance = a.Balance
                     + a.IncomingTransactions!
-                        .SelectMany(t => t.TransactionItems!)
-                        .Sum(ti => ti.TotalPrice)
+                        .SelectMany(t => t.TransactionItems!, (t, ti) => t.ExchangeRate == null
+                            ? ti.TotalPrice
+                            : Math.Round(ti.TotalPrice * t.ExchangeRate.Value, ExchangeRateConstants.AmountDecimals))
+                        .Sum()
                     - a.OutgoingTransactions!
                         .SelectMany(t => t.TransactionItems!)
                         .Sum(ti => ti.TotalPrice),

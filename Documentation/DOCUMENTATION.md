@@ -203,6 +203,7 @@ Transaction
  ├── categoryId (FK → Category, Restrict on delete)
  ├── fromAccountId (FK → Account, nullable — null means income)
  ├── toAccountId (FK → Account, nullable — null means expense)
+ ├── exchangeRate (decimal 18,10, nullable — set only on transfers between accounts of different currencies)
  └── TransactionItems[]
 
 TransactionItem  (composite PK: transactionId + itemId)
@@ -234,6 +235,8 @@ Token
 | set | set | Transfer between two accounts |
 
 `ExchangeRate` rows are written only by the background worker and are not exposed through the API. Only euro-based rates are stored, the rate between two other currencies is derived from their euro rates. Currencies of the ECB data that `ECurrencyCode` does not define are skipped, and currencies that the ECB does not publish have no rows at all.
+
+**Transfers between currencies:** the item prices of a transaction are always in the currency of its source account (or of the destination account for an income). A transfer between accounts of different currencies must carry an `exchangeRate`: the number of destination currency units worth one source currency unit, which is stored on the transaction. The source account loses the prices unchanged, and the destination account receives each price multiplied by the stored rate, rounded to two decimal places (PostgreSQL rounds a half away from zero). Storing the rate instead of looking it up when the balance is calculated keeps past balances fixed when new rates arrive, and still lets an item be removed from the transfer later. The stored ECB rates are only a suggestion: `GET /api/exchange-rates` derives the rate of the transfer's date from the euro rates of the same day (or, for weekends, bank holidays and today's not yet published rate, of the nearest earlier day that has both currencies, at most `ExchangeRates:MaxRateAgeDays` days back), and the frontend fills it into the rate field, but the user can enter the rate their bank actually applied. A cross-currency transfer without a rate is rejected with `400 Bad Request`, and so is a rate on any other transaction (an income, an expense, or a transfer in one currency). The rate must be positive and fit the stored precision (`decimal 18,10`: 8 digits before and 10 after the decimal point).
 
 The `Quantity` value object stored in `TransactionItem.Amount` is a fully comparable, hashable type that supports cross-unit comparison within the same physical category (e.g. grams vs kilograms) using conversion factors defined in enum extensions.
 
@@ -283,6 +286,12 @@ The refresh token never appears in a request or response body. It is exchanged o
 | POST | `/api/categories/global` | Admin | Create a global category |
 | PATCH | `/api/categories/global/{id}/name` | Admin | Rename a global category |
 | DELETE | `/api/categories/global/{id}` | Admin | Delete a global category |
+
+### Exchange rates
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/api/exchange-rates?from={code}&to={code}&date={yyyy-MM-dd}` | User | Suggest the rate between two currencies (ISO 4217 numeric codes) for a date from the stored ECB rates. |
 
 ### Items
 
@@ -398,6 +407,7 @@ Sensitive values (JWT signing key, HMAC secrets for the three token types, Resen
   - A category (global or personal).
   - A source account (null for income), a destination account (null for expense), or both (transfer).
   - One or more items, each with a total price and a quantity (value + unit).
+- A transfer between accounts of different currencies needs an exchange rate.
 - A user can view all transactions for a given account, or all transactions that include a given item.
 - A user can delete an entire transaction (including all its items).
 - A user can remove a single item from a transaction, provided it is not the only item.

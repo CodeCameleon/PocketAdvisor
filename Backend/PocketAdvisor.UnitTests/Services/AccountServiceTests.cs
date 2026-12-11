@@ -263,6 +263,25 @@ public sealed class AccountServiceTests
     }
 
     [Test]
+    public async Task AnIncomingTransferFromAnotherCurrencyIsConvertedPerItem()
+    {
+        Account account = NewAccount("Euro savings", UserId, balance: 200m);
+        Transaction incoming = NewTransaction(1000m, 7m);
+        incoming.ExchangeRate = 0.0031m;
+        Transaction outgoing = NewTransaction(100m);
+        outgoing.ExchangeRate = 400m;
+        account.IncomingTransactions = [incoming];
+        account.OutgoingTransactions = [outgoing];
+        _accounts.Seed(account);
+
+        IReadOnlyList<AccountResponse> accounts = await _service.GetAccountsAsync(UserId);
+
+        // 1000 * 0.0031 = 3.10 and 7 * 0.0031 = 0.0217, rounded to 0.02. The outgoing transfer is in the
+        // currency of this account, so its rate (applied by the destination account) is ignored here.
+        Assert.That(accounts.Single().CalculatedBalance, Is.EqualTo(200m + 3.10m + 0.02m - 100m));
+    }
+
+    [Test]
     public async Task TransactionsWithoutItemsDoNotChangeTheBalance()
     {
         Account account = NewAccount("Wallet", UserId, balance: 250m);

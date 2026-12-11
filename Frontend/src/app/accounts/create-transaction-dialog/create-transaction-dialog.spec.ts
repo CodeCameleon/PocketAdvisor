@@ -7,6 +7,7 @@ import { CreateTransactionDialog } from './create-transaction-dialog';
 import { TransactionService } from '../../core/services/transaction';
 import { CategoryService } from '../../core/services/category';
 import { ItemService } from '../../core/services/item';
+import { ExchangeRateService } from '../../core/services/exchange-rate';
 import { CurrencyCode } from '../../core/enums/currency-code';
 import { Unit } from '../../core/enums/unit';
 import { UnitCategory } from '../../core/enums/unit-category';
@@ -24,6 +25,13 @@ describe('CreateTransactionDialog', () => {
     calculatedBalance: 0,
     currencyCode: CurrencyCode.Huf,
   };
+  const euroAccount = {
+    id: 'a3',
+    name: 'Euro savings',
+    calculatedBalance: 0,
+    currencyCode: CurrencyCode.Eur,
+  };
+  const suggestion = { rate: 0.0025, date: '2026-03-05' };
 
   let component: CreateTransactionDialog;
   let fixture: ComponentFixture<CreateTransactionDialog>;
@@ -31,16 +39,25 @@ describe('CreateTransactionDialog', () => {
   const transactionService = { createTransaction: vi.fn() };
   const categoryService = { getCategories: vi.fn() };
   const itemService = { getItems: vi.fn() };
+  const exchangeRateService = { getExchangeRate: vi.fn() };
 
   function render(): void {
     TestBed.configureTestingModule({
       imports: [CreateTransactionDialog],
       providers: [
         { provide: MatDialogRef, useValue: dialogRef },
-        { provide: MAT_DIALOG_DATA, useValue: { accountId: 'a1', otherAccounts: [otherAccount] } },
+        {
+          provide: MAT_DIALOG_DATA,
+          useValue: {
+            accountId: 'a1',
+            currencyCode: CurrencyCode.Huf,
+            otherAccounts: [otherAccount, euroAccount],
+          },
+        },
         { provide: TransactionService, useValue: transactionService },
         { provide: CategoryService, useValue: categoryService },
         { provide: ItemService, useValue: itemService },
+        { provide: ExchangeRateService, useValue: exchangeRateService },
       ],
     });
     fixture = TestBed.createComponent(CreateTransactionDialog);
@@ -61,6 +78,7 @@ describe('CreateTransactionDialog', () => {
     transactionService.createTransaction.mockReset().mockReturnValue(of(undefined));
     categoryService.getCategories.mockReset().mockReturnValue(of(categories));
     itemService.getItems.mockReset().mockReturnValue(of(items));
+    exchangeRateService.getExchangeRate.mockReset().mockReturnValue(of(suggestion));
   });
 
   afterEach(() => vi.useRealTimers());
@@ -124,6 +142,7 @@ describe('CreateTransactionDialog', () => {
     it('offers a transfer to each of the other accounts', () => {
       expect(component.transferOptions).toEqual([
         { account: otherAccount, type: { kind: 'transfer', toAccountId: 'a2' } },
+        { account: euroAccount, type: { kind: 'transfer', toAccountId: 'a3' } },
       ]);
     });
 
@@ -196,6 +215,78 @@ describe('CreateTransactionDialog', () => {
     });
   });
 
+  describe('exchange rate', () => {
+    beforeEach(() => render());
+
+    function transferTo(index: number): void {
+      component.form.controls.type.setValue(component.transferOptions[index].type);
+    }
+
+    it('asks for no rate while the transaction does not change currency', () => {
+      transferTo(0);
+      component.form.controls.type.setValue(component.income);
+
+      expect(component.currencyPair()).toBeNull();
+      expect(exchangeRateService.getExchangeRate).not.toHaveBeenCalled();
+    });
+
+    it('suggests the rate of the date for a transfer to another currency', () => {
+      transferTo(1);
+
+      expect(component.currencyPair()).toEqual({ from: CurrencyCode.Huf, to: CurrencyCode.Eur });
+      expect(exchangeRateService.getExchangeRate).toHaveBeenCalledWith(
+        CurrencyCode.Huf,
+        CurrencyCode.Eur,
+        '2026-03-05',
+      );
+      expect(component.suggestedRate()).toEqual(suggestion);
+      expect(component.form.controls.exchangeRate.value).toBe(0.0025);
+      expect(component.loadingRate()).toBe(false);
+    });
+
+    it('asks again for the new date', () => {
+      transferTo(1);
+      exchangeRateService.getExchangeRate.mockReturnValue(of({ rate: 0.0026, date: '2026-02-27' }));
+
+      component.form.controls.occurredAt.setValue('2026-03-01');
+
+      expect(exchangeRateService.getExchangeRate).toHaveBeenLastCalledWith(
+        CurrencyCode.Huf,
+        CurrencyCode.Eur,
+        '2026-03-01',
+      );
+      expect(component.form.controls.exchangeRate.value).toBe(0.0026);
+    });
+
+    it('leaves the rate empty when no rate is stored for the date', () => {
+      exchangeRateService.getExchangeRate.mockReturnValue(throwError(() => httpError(404)));
+
+      transferTo(1);
+
+      expect(component.suggestedRate()).toBeNull();
+      expect(component.form.controls.exchangeRate.value).toBeNull();
+      expect(component.loadingRate()).toBe(false);
+    });
+
+    it('shows the field with the suggestion as a hint', () => {
+      transferTo(1);
+      fixture.detectChanges();
+
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toContain('Exchange rate (1 HUF in EUR)');
+      expect(text).toContain('Suggested from the ECB rate of 2026-03-05: 0.0025');
+    });
+
+    it('clears the rate when the transfer is changed to an expense', () => {
+      transferTo(1);
+
+      component.form.controls.type.setValue(component.expense);
+
+      expect(component.currencyPair()).toBeNull();
+      expect(component.form.controls.exchangeRate.value).toBeNull();
+    });
+  });
+
   describe('submit', () => {
     beforeEach(() => {
       render();
@@ -215,6 +306,7 @@ describe('CreateTransactionDialog', () => {
         categoryId: 'c1',
         fromAccountId: 'a1',
         toAccountId: null,
+        exchangeRate: null,
         items: [{ itemId: 'flour', totalPrice: 450, amount: 2, unit: Unit.Kilogram }],
       });
       expect(dialogRef.close).toHaveBeenCalledWith(true);
@@ -236,6 +328,25 @@ describe('CreateTransactionDialog', () => {
 
       expect(sentRequest().fromAccountId).toBe('a1');
       expect(sentRequest().toAccountId).toBe('a2');
+    });
+
+    it('sends the rate the user entered instead of the suggested one', () => {
+      component.form.controls.type.setValue(component.transferOptions[1].type);
+      component.form.controls.exchangeRate.setValue(0.00251);
+
+      component.onSubmit();
+
+      expect(sentRequest().toAccountId).toBe('a3');
+      expect(sentRequest().exchangeRate).toBe(0.00251);
+    });
+
+    it('sends no rate for a transfer in the same currency', () => {
+      component.form.controls.type.setValue(component.transferOptions[0].type);
+      component.form.controls.exchangeRate.setValue(2);
+
+      component.onSubmit();
+
+      expect(sentRequest().exchangeRate).toBeNull();
     });
 
     it('sends null instead of an empty category and an empty item', () => {

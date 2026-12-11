@@ -261,16 +261,17 @@ internal static class TestApi
     /// <param name="user">The owner of the account.</param>
     /// <param name="name">The name of the account.</param>
     /// <param name="balance">The opening balance.</param>
+    /// <param name="currencyCode">The currency of the account.</param>
     /// <returns>The created account, as the API lists it.</returns>
     public static async Task<AccountResponse> CreateAccountAsync(TestUser user,
-        string name, decimal balance = 0m)
+        string name, decimal balance = 0m, ECurrencyCode currencyCode = ECurrencyCode.Huf)
     {
         await ExpectAsync(
             user.Client.PostAsJsonAsync(Routes.Accounts, new CreateAccountRequest
             {
                 Name = name,
                 Balance = balance,
-                CurrencyCode = ECurrencyCode.Huf
+                CurrencyCode = currencyCode
             }),
             HttpStatusCode.Created
         );

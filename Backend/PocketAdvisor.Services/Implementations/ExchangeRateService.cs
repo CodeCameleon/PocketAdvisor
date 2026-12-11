@@ -5,8 +5,10 @@ using PocketAdvisor.DbContexts.Interfaces;
 using PocketAdvisor.Entities;
 using PocketAdvisor.Enums;
 using PocketAdvisor.Repositories.Interfaces;
+using PocketAdvisor.Responses.ExchangeRates;
 using PocketAdvisor.Services.Clients.Interfaces;
 using PocketAdvisor.Services.Configurations;
+using PocketAdvisor.Services.Constants;
 using PocketAdvisor.Services.Interfaces;
 using PocketAdvisor.Services.Resources;
 
@@ -18,17 +20,6 @@ namespace PocketAdvisor.Services.Implementations;
 public sealed partial class ExchangeRateService
     : BaseDatabaseService<ExchangeRateService>, IExchangeRateService
 {
-    #region Constants
-
-    /// <summary>
-    /// The base currency of the stored exchange rates.<br />
-    /// The reference rates of the European Central Bank are published against the euro,
-    /// so the rate between any two other currencies is derived from their euro rates.
-    /// </summary>
-    private const ECurrencyCode BaseCurrency = ECurrencyCode.Eur;
-
-    #endregion
-
     #region Constructors
 
     /// <summary>
@@ -127,6 +118,46 @@ public sealed partial class ExchangeRateService
         Message = "The exchange rates could not be fetched from the external source.")]
     private static partial void LogExchangeRatesUnavailable(ILogger logger, Exception exception);
 
+    /// <summary>
+    /// Logs that an exchange rate is being suggested.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="from">The currency the amount is converted from.</param>
+    /// <param name="to">The currency the amount is converted to.</param>
+    /// <param name="date">The date for which the rate is needed.</param>
+    [LoggerMessage(EventId = 5, Level = LogLevel.Information,
+        Message = "Suggesting the exchange rate from {From} to {To} for {Date}...")]
+    private static partial void LogSuggestingExchangeRate(ILogger logger, ECurrencyCode from, ECurrencyCode to,
+        DateOnly date);
+
+    /// <summary>
+    /// Logs that no stored exchange rate was found to suggest.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="from">The currency the amount is converted from.</param>
+    /// <param name="to">The currency the amount is converted to.</param>
+    /// <param name="date">The date for which the rate is needed.</param>
+    /// <param name="maxAgeDays">The maximum accepted age of the rate in days.</param>
+    [LoggerMessage(EventId = 6, Level = LogLevel.Warning,
+        Message = "No exchange rate from {From} to {To} is stored for {Date} or the {MaxAgeDays} days before it.")]
+    private static partial void LogExchangeRateNotFound(ILogger logger, ECurrencyCode from, ECurrencyCode to,
+        DateOnly date, int maxAgeDays);
+
+    /// <summary>
+    /// Logs that an exchange rate was found and suggested.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="rate">The suggested rate.</param>
+    /// <param name="from">The currency the amount is converted from.</param>
+    /// <param name="to">The currency the amount is converted to.</param>
+    /// <param name="date">The date for which the rate is needed.</param>
+    /// <param name="rateDate">The date of the stored rates the suggestion is derived from.</param>
+    [LoggerMessage(EventId = 7, Level = LogLevel.Information,
+        Message = "Suggested the exchange rate {Rate} from {From} to {To} for {Date}, " +
+            "derived from the rates of {RateDate}.")]
+    private static partial void LogExchangeRateSuggested(ILogger logger, decimal rate, ECurrencyCode from,
+        ECurrencyCode to, DateOnly date, DateOnly rateDate);
+
     #endregion
 
     #region IsExternalSourceFailure
@@ -157,6 +188,74 @@ public sealed partial class ExchangeRateService
 
     #endregion
 
+    #region GetExchangeRateAsync
+
+    /// <inheritdoc />
+    public async Task<Result<ExchangeRateResponse>> GetExchangeRateAsync(ECurrencyCode fromCurrency,
+        ECurrencyCode toCurrency, DateOnly neededDate)
+    {
+        LogSuggestingExchangeRate(Logger, fromCurrency, toCurrency, neededDate);
+
+        if (fromCurrency == toCurrency)
+        {
+            LogExchangeRateSuggested(Logger, 1m, fromCurrency, toCurrency, neededDate, neededDate);
+
+            return Result.Ok(new ExchangeRateResponse
+            {
+                Rate = 1m,
+                Date = neededDate
+            });
+        }
+
+        const ECurrencyCode BaseCurrency = ExchangeRateConstants.BaseCurrency;
+        int maxAgeDays = ExchangeRatesOptions.Value.MaxRateAgeDays;
+        DateOnly earliest = neededDate.AddDays(-maxAgeDays);
+
+        IReadOnlyList<ExchangeRate> rates = await ExchangeRateRepository.GetAllAsync(er =>
+            er.Base == BaseCurrency && (er.Target == fromCurrency || er.Target == toCurrency) &&
+            er.Date >= earliest && er.Date <= neededDate
+        );
+
+        // The rates are stored against the base currency only, so the rate between the two currencies is
+        // derived from their base rates of the same day. The base currency itself is worth exactly one unit.
+        IEnumerable<IGrouping<DateOnly, ExchangeRate>> days = rates
+            .GroupBy(er => er.Date)
+            .OrderByDescending(g => g.Key);
+
+        foreach (IGrouping<DateOnly, ExchangeRate> day in days)
+        {
+            decimal? fromRate = fromCurrency == BaseCurrency
+                ? 1m
+                : day.FirstOrDefault(er => er.Target == fromCurrency)?.Rate;
+            decimal? toRate = toCurrency == BaseCurrency
+                ? 1m
+                : day.FirstOrDefault(er => er.Target == toCurrency)?.Rate;
+
+            if (fromRate is > 0m && toRate is > 0m)
+            {
+                decimal rate = Math.Round(
+                    toRate.Value / fromRate.Value,
+                    ExchangeRateConstants.TransferRateDecimals,
+                    MidpointRounding.AwayFromZero
+                );
+
+                LogExchangeRateSuggested(Logger, rate, fromCurrency, toCurrency, neededDate, day.Key);
+
+                return Result.Ok(new ExchangeRateResponse
+                {
+                    Rate = rate,
+                    Date = day.Key
+                });
+            }
+        }
+
+        LogExchangeRateNotFound(Logger, fromCurrency, toCurrency, neededDate, maxAgeDays);
+
+        return Result.Fail<ExchangeRateResponse>(CreateNotFoundError());
+    }
+
+    #endregion
+
     #region UpdateExchangeRatesAsync
 
     /// <inheritdoc />
@@ -172,7 +271,7 @@ public sealed partial class ExchangeRateService
         try
         {
             fetched = await ExchangeRateClient.GetExchangeRatesAsync(
-                BaseCurrency,
+                ExchangeRateConstants.BaseCurrency,
                 from,
                 cancellationToken
             );
@@ -185,7 +284,7 @@ public sealed partial class ExchangeRateService
         }
 
         var stored = await ExchangeRateRepository.GetAllAsync(
-            er => er.Base == BaseCurrency && er.Date >= from,
+            er => er.Base == ExchangeRateConstants.BaseCurrency && er.Date >= from,
             er => new { er.Target, er.Date },
             cancellationToken
         );
@@ -194,7 +293,7 @@ public sealed partial class ExchangeRateService
             .ToHashSet();
 
         List<ExchangeRate> missing = fetched
-            .Where(er => er.Base == BaseCurrency && er.Date <= today)
+            .Where(er => er.Base == ExchangeRateConstants.BaseCurrency && er.Date <= today)
             .DistinctBy(er => (er.Target, er.Date))
             .Where(er => !storedKeys.Contains((er.Target, er.Date)))
             .ToList();

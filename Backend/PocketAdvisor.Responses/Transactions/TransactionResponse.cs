@@ -33,6 +33,15 @@ public sealed class TransactionResponse
     public required Guid? ToAccountId { get; set; }
 
     /// <summary>
+    /// The number of destination account currency units worth one unit of the source account currency.<br />
+    /// The item prices are in the currency of the source account, and the destination account receives
+    /// each price multiplied by this rate.<br />
+    /// If <see langword="null" />, the amount is not converted, because the transaction is not a transfer
+    /// between accounts of different currencies.
+    /// </summary>
+    public required decimal? ExchangeRate { get; set; }
+
+    /// <summary>
     /// The items that are part of this transaction.
     /// </summary>
     public required IReadOnlyList<TransactionItemResponse> Items { get; set; }

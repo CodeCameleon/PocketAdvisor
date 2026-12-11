@@ -159,6 +159,24 @@ namespace PocketAdvisor.Services.Resources {
         }
         
         /// <summary>
+        ///     Looks up a localized string similar to An exchange rate can only be given for a transfer between accounts of different currencies.
+        /// </summary>
+        internal static string TransactionExchangeRateNotApplicable {
+            get {
+                return ResourceManager.GetString("TransactionExchangeRateNotApplicable", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///     Looks up a localized string similar to The exchange rate is required for a transfer between accounts of different currencies.
+        /// </summary>
+        internal static string TransactionExchangeRateRequired {
+            get {
+                return ResourceManager.GetString("TransactionExchangeRateRequired", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///     Looks up a localized string similar to The unit does not belong to the unit category of the item.
         /// </summary>
         internal static string TransactionItemUnitCategoryMismatch {
