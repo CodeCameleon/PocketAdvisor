@@ -34,6 +34,11 @@ public sealed class PocketAdvisorDbContext
     public DbSet<Category> Categories => Set<Category>();
 
     /// <summary>
+    /// The database table for the exchange rate entities.
+    /// </summary>
+    public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
+
+    /// <summary>
     /// The database table for the item entities.
     /// </summary>
     public DbSet<Item> Items => Set<Item>();
@@ -89,6 +94,11 @@ public sealed class PocketAdvisorDbContext
                 .WithMany(u => u.Categories)
                 .HasForeignKey(c => c.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ExchangeRate>(entity =>
+        {
+            entity.HasKey(er => new { er.Base, er.Target, er.Date });
         });
 
         modelBuilder.Entity<Item>(entity =>

@@ -51,4 +51,7 @@
     <data name="TransactionItemUnitCategoryMismatch" xml:space="preserve">
         <value>The unit does not belong to the unit category of the item</value>
     </data>
+    <data name="ExchangeRatesUnavailable" xml:space="preserve">
+        <value>The exchange rates could not be fetched from the external source</value>
+    </data>
 </root>
