@@ -1,3 +1,6 @@
+using System.Globalization;
+using PocketAdvisor.Enums;
+
 namespace PocketAdvisor.IntegrationTests.Infrastructure;
 
 /// <summary>
@@ -153,6 +156,26 @@ internal static class Routes
     public static Uri GlobalCategoryName(Guid id)
     {
         return Relative($"api/categories/global/{id}/name");
+    }
+
+    #endregion
+
+    #region ExchangeRate
+
+    /// <summary>
+    /// Gets the address of the suggested exchange rate between two currencies on a date.
+    /// </summary>
+    /// <param name="from">The currency the amount is converted from.</param>
+    /// <param name="to">The currency the amount is converted to.</param>
+    /// <param name="date">The date for which the rate is needed.</param>
+    /// <returns>The relative address.</returns>
+    public static Uri ExchangeRate(ECurrencyCode from, ECurrencyCode to, DateOnly date)
+    {
+        return Relative(
+            $"api/exchange-rates?from={(int)from}&to={(int)to}&date={
+                date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            }"
+        );
     }
 
     #endregion

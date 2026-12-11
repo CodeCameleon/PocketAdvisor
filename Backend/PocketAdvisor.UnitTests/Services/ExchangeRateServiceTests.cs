@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using PocketAdvisor.Entities;
 using PocketAdvisor.Enums;
+using PocketAdvisor.Responses.ExchangeRates;
 using PocketAdvisor.Services.Configurations;
 using PocketAdvisor.Services.Implementations;
 using PocketAdvisor.UnitTests.Fakes;
@@ -240,5 +241,168 @@ public sealed class ExchangeRateServiceTests
         _client.Exception = new InvalidOperationException("Bug");
 
         Assert.ThrowsAsync<InvalidOperationException>(() => _service.UpdateExchangeRatesAsync());
+    }
+
+    [Test]
+    public async Task TheSuggestionUsesTheRateOfTheRequestedDate()
+    {
+        DateOnly wednesday = Today.AddDays(-1);
+        _exchangeRates.Seed(
+            EuroRate(ECurrencyCode.Huf, wednesday.AddDays(-1), 390m),
+            EuroRate(ECurrencyCode.Huf, wednesday, 400m),
+            EuroRate(ECurrencyCode.Huf, Today, 410m)
+        );
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Eur,
+            wednesday
+        );
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Value.Rate, Is.EqualTo(0.0025m));
+            Assert.That(result.Value.Date, Is.EqualTo(wednesday));
+        }
+    }
+
+    [Test]
+    public async Task FromTheBaseCurrencyTheStoredRateIsSuggestedDirectly()
+    {
+        _exchangeRates.Seed(EuroRate(ECurrencyCode.Huf, Today, 400m));
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Eur,
+            ECurrencyCode.Huf,
+            Today
+        );
+
+        ResultAssert.IsSuccess(result);
+        Assert.That(result.Value.Rate, Is.EqualTo(400m));
+    }
+
+    [Test]
+    public async Task OnAWeekendTheRateOfTheLastBankingDayIsSuggested()
+    {
+        DateOnly friday = new(2026, 12, 4);
+        _exchangeRates.Seed(
+            EuroRate(ECurrencyCode.Huf, friday, 400m),
+            EuroRate(ECurrencyCode.Usd, friday, 1.25m)
+        );
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Usd,
+            friday.AddDays(2)
+        );
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Value.Rate, Is.EqualTo(0.003125m));
+            Assert.That(result.Value.Date, Is.EqualTo(friday));
+        }
+    }
+
+    [Test]
+    public async Task TheCrossRateComesFromTheNearestDayThatHasBothCurrencies()
+    {
+        _exchangeRates.Seed(
+            EuroRate(ECurrencyCode.Huf, Today.AddDays(-1), 395m),
+            EuroRate(ECurrencyCode.Usd, Today.AddDays(-1), 1.25m),
+            EuroRate(ECurrencyCode.Huf, Today, 400m)
+        );
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Usd,
+            Today
+        );
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            // 1.25 / 395 = 0.00316455696..., rounded to ten decimal places.
+            Assert.That(result.Value.Rate, Is.EqualTo(0.0031645570m));
+            Assert.That(result.Value.Date, Is.EqualTo(Today.AddDays(-1)));
+        }
+    }
+
+    [Test]
+    public async Task ARateAsOldAsTheAcceptedMaximumIsStillSuggested()
+    {
+        _exchangeRates.Seed(EuroRate(ECurrencyCode.Huf, Today.AddDays(-7), 400m));
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Eur,
+            Today
+        );
+
+        ResultAssert.IsSuccess(result);
+    }
+
+    [Test]
+    public async Task NothingIsSuggestedWhenTheNewestRateIsTooOld()
+    {
+        _exchangeRates.Seed(EuroRate(ECurrencyCode.Huf, Today.AddDays(-8), 400m));
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Eur,
+            Today
+        );
+
+        ResultAssert.IsNotFound(result);
+    }
+
+    [Test]
+    public async Task ARatePublishedAfterTheRequestedDateIsNotSuggested()
+    {
+        _exchangeRates.Seed(EuroRate(ECurrencyCode.Huf, Today, 400m));
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Eur,
+            Today.AddDays(-1)
+        );
+
+        ResultAssert.IsNotFound(result);
+    }
+
+    [Test]
+    public async Task NothingIsSuggestedForACurrencyWithoutStoredRates()
+    {
+        _exchangeRates.Seed(EuroRate(ECurrencyCode.Huf, Today, 400m));
+
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Jpy,
+            Today
+        );
+
+        ResultAssert.IsNotFound(result);
+    }
+
+    [Test]
+    public async Task TheSameCurrencyIsWorthExactlyOneUnit()
+    {
+        Result<ExchangeRateResponse> result = await _service.GetExchangeRateAsync(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Huf,
+            Today
+        );
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Value.Rate, Is.EqualTo(1m));
+            Assert.That(result.Value.Date, Is.EqualTo(Today));
+        }
     }
 }

@@ -6,6 +6,7 @@ using PocketAdvisor.IntegrationTests.Infrastructure;
 using PocketAdvisor.Requests.Transactions;
 using PocketAdvisor.Responses.Accounts;
 using PocketAdvisor.Responses.Categories;
+using PocketAdvisor.Responses.ExchangeRates;
 using PocketAdvisor.Responses.Items;
 using PocketAdvisor.Responses.Transactions;
 
@@ -309,6 +310,104 @@ public sealed class TransactionTests
             );
             Assert.That(accounts.Single().CalculatedBalance, Is.EqualTo(10_000m));
         }
+    }
+
+    [Test]
+    public async Task ATransferToAnotherCurrencyIsConvertedWithTheRateOfTheUser()
+    {
+        await TestExchangeRates.WaitUntilStoredAsync();
+        using TestUser user = await TestApi.CreateUserAsync();
+        Ledger ledger = await CreateLedgerAsync(user);
+        AccountResponse euro = await TestApi.CreateAccountAsync(user, "Euro", 100m, ECurrencyCode.Eur);
+        AccountResponse dollar = await TestApi.CreateAccountAsync(user, "Dollar", 0m, ECurrencyCode.Usd);
+        CreateTransactionRequest forintToEuroRequest = TestApi.Transaction(
+            ledger.Category.Id,
+            ledger.Account.Id,
+            euro.Id,
+            TestApi.Line(ledger.Bread.Id, 4000m)
+        );
+
+        // The first transfer takes the suggested rate, the second one a rate the user got elsewhere.
+        ExchangeRateResponse suggestion = await TestApi.GetAsync<ExchangeRateResponse>(
+            user.Client,
+            Routes.ExchangeRate(
+                ECurrencyCode.Huf,
+                ECurrencyCode.Eur,
+                DateOnly.FromDateTime(forintToEuroRequest.OccurredAt!.Value)
+            )
+        );
+        forintToEuroRequest.ExchangeRate = suggestion.Rate;
+        TransactionResponse forintToEuro = await TestApi.CreateTransactionAsync(user, forintToEuroRequest);
+
+        CreateTransactionRequest euroToDollarRequest = TestApi.Transaction(
+            ledger.Category.Id,
+            euro.Id,
+            dollar.Id,
+            TestApi.Line(ledger.Bread.Id, 10m)
+        );
+        euroToDollarRequest.ExchangeRate = 1.3m;
+        TransactionResponse euroToDollar = await TestApi.CreateTransactionAsync(user, euroToDollarRequest);
+
+        Dictionary<Guid, decimal> balances = (await TestApi.GetAsync<List<AccountResponse>>(
+            user.Client,
+            Routes.Accounts
+        )).ToDictionary(a => a.Id, a => a.CalculatedBalance);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(suggestion.Rate, Is.EqualTo(1m / TestExchangeRates.EuroToForint));
+            Assert.That(forintToEuro.ExchangeRate, Is.EqualTo(suggestion.Rate));
+            Assert.That(euroToDollar.ExchangeRate, Is.EqualTo(1.3m));
+
+            // The source accounts lose the prices in their own currency, the destination accounts
+            // receive them converted: 4000 HUF is 10 EUR, and 10 EUR is 13 USD at the rate of the user.
+            Assert.That(balances[ledger.Account.Id], Is.EqualTo(6_000m));
+            Assert.That(balances[euro.Id], Is.EqualTo(100m));
+            Assert.That(balances[dollar.Id], Is.EqualTo(13m));
+        }
+    }
+
+    [Test]
+    public async Task ATransferToAnotherCurrencyWithoutAnExchangeRateIsRejected()
+    {
+        using TestUser user = await TestApi.CreateUserAsync();
+        Ledger ledger = await CreateLedgerAsync(user);
+        AccountResponse euro = await TestApi.CreateAccountAsync(user, "Euro", 0m, ECurrencyCode.Eur);
+
+        using HttpResponseMessage response = await user.Client.PostAsJsonAsync(
+            Routes.Transactions,
+            TestApi.Transaction(
+                ledger.Category.Id,
+                ledger.Account.Id,
+                euro.Id,
+                TestApi.Line(ledger.Bread.Id, 1000m)
+            )
+        );
+
+        await HttpAssert.HasValidationErrorAsync(
+            response,
+            nameof(CreateTransactionRequest.ExchangeRate),
+            Messages.Service("TransactionExchangeRateRequired")
+        );
+        Assert.That(
+            await GetTransactionsOfAccountAsync(user, ledger.Account.Id),
+            Is.Empty,
+            "The rejected transfer should not be stored."
+        );
+    }
+
+    [Test]
+    public async Task NoRateIsSuggestedForACurrencyThatHasNoStoredRates()
+    {
+        await TestExchangeRates.WaitUntilStoredAsync();
+        using TestUser user = await TestApi.CreateUserAsync();
+
+        using HttpResponseMessage response = await user.Client.GetAsync(Routes.ExchangeRate(
+            ECurrencyCode.Huf,
+            ECurrencyCode.Jpy,
+            DateOnly.FromDateTime(DateTime.UtcNow)
+        ));
+
+        await HttpAssert.HasStatusAsync(response, HttpStatusCode.NotFound);
     }
 
     [Test]
