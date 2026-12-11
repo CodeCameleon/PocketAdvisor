@@ -101,6 +101,8 @@ dotnet run
 
 The API starts on `http://localhost:5078`. Migrations are applied automatically on startup. In Development mode, seed data (two users, sample accounts, categories, items, and transactions) is inserted if the database is empty.
 
+Once started, a background worker fetches the daily euro reference rates of the last 30 days from the Frankfurter API (`https://api.frankfurter.dev/v1/`) and then refreshes them every 6 hours, so the API needs outbound HTTPS access. Without it the API still starts and stays healthy, the failed updates are logged and retried. The `ExchangeRates` section of `appsettings.json` holds the URL, the backfill window, the interval and the timeout.
+
 **Seed credentials:**
 
 | Role | Email | Password |
@@ -185,6 +187,7 @@ The containers run with the override `.github/integration-tests/compose.yml`, wh
 
 - **Secrets:** a throwaway SecureStore with test values (`.github/integration-tests/create-test-secure-store.cs`), so neither `secrets.key` nor any real secret is needed.
 - **Emails:** the optional `Resend:ApiUrl` setting points the Resend client at a stub (`.github/integration-tests/resend_stub.py`, Python standard library only) that records the emails instead of sending them. The tests read the verification and password reset links from it, so registration, email verification and password reset run exactly as a user goes through them. Without the setting, the API calls the real Resend API as before.
+- **Exchange rates:** `ExchangeRates:ApiUrl` points the background worker at a second stub (`.github/integration-tests/exchange_rate_stub.py`, Python standard library only) instead of the Frankfurter API. It serves the same fixed euro rates for every weekday (1 EUR = 400 HUF, 1.25 USD and 0.8 GBP), so the run does not depend on the network and the stored rates are known in advance. Only the API calls it, so it publishes no host port.
 - **Rate limit:** every request of a test run comes from the same address, so the run would share the limit of 5 requests per minute of the authentication endpoints. The override sets the limit and the window from `POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT` and `POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS`, which the tests read as well. `RateLimitingTests` uses up that limit, checks the 429 response, and waits until the limit is lifted, so the other tests are not affected. The per-address partitioning itself cannot be tested from one address.
 - **Environment:** `ASPNETCORE_ENVIRONMENT=Production`, so the tests also check that there is no seed data, no Swagger and no exception detail.
 
@@ -192,8 +195,8 @@ The tests use the database directly only where the API offers no way: to make a 
 
 | Folder | What it contains |
 |---|---|
-| `Api` | One fixture per area: `ApplicationTests` (health, Swagger hidden, every migration applied, no model change without a migration, no seed data), `UserTests` (registration, email verification, password reset), `SessionTests` (login, the JWT, forged and altered tokens, the refresh token cookie, rotation and logout), `RateLimitingTests`, `AccountTests`, `CategoryTests` (including the merge of personal categories into a new global one), `ItemTests` and `TransactionTests`. Every area also checks that a user cannot see or change the data of another user. |
-| `Infrastructure` | The settings, the routes, the HTTP assertions, the client of the email stub, the database access and the shared test steps. |
+| `Api` | One fixture per area: `ApplicationTests` (health, Swagger hidden, every migration applied, no model change without a migration, no seed data, the exchange rates stored by the background worker), `UserTests` (registration, email verification, password reset), `SessionTests` (login, the JWT, forged and altered tokens, the refresh token cookie, rotation and logout), `RateLimitingTests`, `AccountTests`, `CategoryTests` (including the merge of personal categories into a new global one), `ItemTests` and `TransactionTests`. Every area also checks that a user cannot see or change the data of another user. |
+| `Infrastructure` | The settings, the routes, the HTTP assertions, the client of the email stub, the exchange rates of the exchange rate stub with the wait for the worker to store them, the database access and the shared test steps. |
 
 **Running them locally.** Stop the stack of [2.5](#25-run-the-backend-in-docker-alternative-to-24) first, because the test stack uses the same host ports, or set `POSTGRES_PORT`, `API_PORT` and `RESEND_STUB_PORT` (and the matching `POCKETADVISOR_TEST_*` URLs and port) to free ones. The separate project name keeps the test database apart from your development data. Run the commands from the root of the repository. The variables only last for the current terminal session, so set them again in a new one.
 
@@ -384,13 +387,13 @@ gate-tests          ─┘
 | `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
-| `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database and the Resend stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
+| `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
 
 The first seven jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan and the integration tests only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
 The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>`, `frontend-unit-test-results-<commit>`, and `integration-test-results-<commit>`, which also holds the logs of the database, stub and API containers.
 
-A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, and that the built API image passed the integration tests from its HTTP API down to PostgreSQL. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub.
+A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, and that the built API image passed the integration tests from its HTTP API down to PostgreSQL. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
 ### 5.2 Build once, scan the same artifact
 
