@@ -3,7 +3,7 @@
 <root>
     <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
         <xsd:element name="root" msdata:IsDataSet="true">
-            
+
         </xsd:element>
     </xsd:schema>
     <resheader name="resmimetype">
@@ -149,5 +149,11 @@
     </data>
     <data name="TransactionAccountsSame" xml:space="preserve">
         <value>The source and destination accounts must be different</value>
+    </data>
+    <data name="TransactionExchangeRateNotPositive" xml:space="preserve">
+        <value>The exchange rate must be greater than zero</value>
+    </data>
+    <data name="TransactionExchangeRatePrecision" xml:space="preserve">
+        <value>The exchange rate can have at most 8 digits before and 10 digits after the decimal point</value>
     </data>
 </root>

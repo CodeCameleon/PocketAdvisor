@@ -269,6 +269,24 @@ public sealed partial class TransactionService
         Message = "Retrieved {Count} transactions for item '{ItemId}'.")]
     private static partial void LogItemTransactionsRetrieved(ILogger logger, int count, Guid itemId);
 
+    /// <summary>
+    /// Logs that a transfer between accounts of different currencies has no exchange rate.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="fromAccountId">The ID of the source account.</param>
+    /// <param name="toAccountId">The ID of the destination account.</param>
+    [LoggerMessage(EventId = 19, Level = LogLevel.Warning,
+        Message = "The transfer from '{FromAccountId}' to '{ToAccountId}' changes currency but has no exchange rate.")]
+    private static partial void LogExchangeRateMissing(ILogger logger, Guid fromAccountId, Guid toAccountId);
+
+    /// <summary>
+    /// Logs that an exchange rate was given for a transaction that does not change currency.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    [LoggerMessage(EventId = 20, Level = LogLevel.Warning,
+        Message = "An exchange rate was given for a transaction that does not change currency.")]
+    private static partial void LogExchangeRateNotApplicable(ILogger logger);
+
     #endregion
 
     #region CreateTransactionAsync
@@ -298,13 +316,14 @@ public sealed partial class TransactionService
             return Result.Fail(CreateNotFoundError());
         }
 
+        Account? fromAccount = null;
         if (request.FromAccountId.HasValue)
         {
-            bool fromAccountExists = await AccountRepository.ExistsAsync(
+            fromAccount = await AccountRepository.GetSingleOrDefaultAsync(
                 a => a.Id == request.FromAccountId.Value && a.UserId == userId
             );
 
-            if (!fromAccountExists)
+            if (fromAccount is null)
             {
                 LogSourceAccountNotFound(Logger, request.FromAccountId, userId);
 
@@ -312,13 +331,14 @@ public sealed partial class TransactionService
             }
         }
 
+        Account? toAccount = null;
         if (request.ToAccountId.HasValue)
         {
-            bool toAccountExists = await AccountRepository.ExistsAsync(
+            toAccount = await AccountRepository.GetSingleOrDefaultAsync(
                 a => a.Id == request.ToAccountId.Value && a.UserId == userId
             );
 
-            if (!toAccountExists)
+            if (toAccount is null)
             {
                 LogDestinationAccountNotFound(Logger, request.ToAccountId, userId);
 
@@ -357,6 +377,33 @@ public sealed partial class TransactionService
             }
         }
 
+        bool changesCurrency = fromAccount is not null && toAccount is not null &&
+            fromAccount.CurrencyCode != toAccount.CurrencyCode;
+
+        if (changesCurrency && !request.ExchangeRate.HasValue)
+        {
+            LogExchangeRateMissing(Logger, fromAccount!.Id, toAccount!.Id);
+
+            return Result.Fail(
+                CreateError(
+                    ValidationMessages.TransactionExchangeRateRequired,
+                    nameof(request.ExchangeRate)
+                )
+            );
+        }
+
+        if (!changesCurrency && request.ExchangeRate.HasValue)
+        {
+            LogExchangeRateNotApplicable(Logger);
+
+            return Result.Fail(
+                CreateError(
+                    ValidationMessages.TransactionExchangeRateNotApplicable,
+                    nameof(request.ExchangeRate)
+                )
+            );
+        }
+
         await TransactionManager.BeginTransactionAsync();
 
         Transaction transaction = new()
@@ -364,7 +411,8 @@ public sealed partial class TransactionService
             OccurredAt = request.OccurredAt!.Value,
             CategoryId = request.CategoryId!.Value,
             FromAccountId = request.FromAccountId,
-            ToAccountId = request.ToAccountId
+            ToAccountId = request.ToAccountId,
+            ExchangeRate = request.ExchangeRate
         };
         await TransactionRepository.CreateAsync(transaction);
 
@@ -502,6 +550,7 @@ public sealed partial class TransactionService
             CategoryId = t.CategoryId,
             FromAccountId = t.FromAccountId,
             ToAccountId = t.ToAccountId,
+            ExchangeRate = t.ExchangeRate,
             Items = t.TransactionItems!.Select(ti => new TransactionItemResponse
             {
                 ItemId = ti.ItemId,
@@ -540,6 +589,7 @@ public sealed partial class TransactionService
             CategoryId = t.CategoryId,
             FromAccountId = t.FromAccountId,
             ToAccountId = t.ToAccountId,
+            ExchangeRate = t.ExchangeRate,
             Items = t.TransactionItems!.Select(ti => new TransactionItemResponse
             {
                 ItemId = ti.ItemId,

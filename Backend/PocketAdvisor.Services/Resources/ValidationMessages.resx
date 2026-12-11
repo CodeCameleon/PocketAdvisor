@@ -54,4 +54,10 @@
     <data name="ExchangeRatesUnavailable" xml:space="preserve">
         <value>The exchange rates could not be fetched from the external source</value>
     </data>
+    <data name="TransactionExchangeRateRequired" xml:space="preserve">
+        <value>The exchange rate is required for a transfer between accounts of different currencies</value>
+    </data>
+    <data name="TransactionExchangeRateNotApplicable" xml:space="preserve">
+        <value>An exchange rate can only be given for a transfer between accounts of different currencies</value>
+    </data>
 </root>
