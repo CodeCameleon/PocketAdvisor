@@ -28,6 +28,7 @@ describe('TransactionService', () => {
       categoryId: 'c1',
       fromAccountId: 'a1',
       toAccountId: null,
+      exchangeRate: null,
       items: [{ itemId: 'i1', totalPrice: 990, amount: 1, unit: Unit.Liter }],
     };
 

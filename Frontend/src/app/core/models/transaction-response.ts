@@ -6,5 +6,6 @@ export interface TransactionResponse {
   categoryId: string;
   fromAccountId: string | null;
   toAccountId: string | null;
+  exchangeRate: number | null;
   items: TransactionItemResponse[];
 }
