@@ -172,9 +172,7 @@ internal static class Routes
     public static Uri ExchangeRate(ECurrencyCode from, ECurrencyCode to, DateOnly date)
     {
         return Relative(
-            $"api/exchange-rates?from={(int)from}&to={(int)to}&date={
-                date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            }"
+            $"api/exchange-rates?from={(int)from}&to={(int)to}&date={date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"
         );
     }
 
