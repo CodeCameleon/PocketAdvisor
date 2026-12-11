@@ -7,16 +7,21 @@
 #   - its secrets come from a throwaway store (.github/integration-tests/create-test-secure-store.cs)
 #     instead of the committed secrets.bin and the secrets.key that CI does not have,
 #   - its emails go to the Resend stub of this folder instead of the real Resend API,
+#   - its exchange rates come from the exchange rate stub of this folder instead of the Frankfurter API,
+#     so the run does not depend on the network and the rates (and the expected balances) are known,
 #   - its authentication rate limit is raised, because every request of the test run comes
 #     from the same address and would otherwise share the limit of 5 requests per minute.
 services:
   api:
     environment:
       Resend__ApiUrl: http://resend-stub:8025
+      ExchangeRates__ApiUrl: http://exchange-rate-stub:8026/v1/
       RateLimiting__AuthenticationPermitLimit: ${POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT:?POCKETADVISOR_TEST_AUTH_PERMIT_LIMIT is required}
       RateLimiting__WindowSeconds: ${POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS:?POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS is required}
     depends_on:
       resend-stub:
+        condition: service_healthy
+      exchange-rate-stub:
         condition: service_healthy
 
   resend-stub:
@@ -30,6 +35,19 @@ services:
       - "127.0.0.1:${RESEND_STUB_PORT:-8025}:8025"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8025/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  exchange-rate-stub:
+    image: python:3.12-alpine
+    user: "65534:65534"
+    read_only: true
+    command: ["python", "/stub/exchange_rate_stub.py", "8026"]
+    volumes:
+      - ./.github/integration-tests/exchange_rate_stub.py:/stub/exchange_rate_stub.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8026/health')"]
       interval: 5s
       timeout: 5s
       retries: 5
