@@ -1,5 +1,7 @@
-import { Component, inject, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { catchError, combineLatest, EMPTY, finalize, of, startWith, switchMap } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -12,6 +14,9 @@ import { TransactionService } from '../../core/services/transaction';
 import { CategoryService } from '../../core/services/category';
 import { ItemService } from '../../core/services/item';
 import { ApiErrorService } from '../../core/services/api-error';
+import { ExchangeRateService } from '../../core/services/exchange-rate';
+import { ExchangeRateResponse } from '../../core/models/exchange-rate-response';
+import { CurrencyCode } from '../../core/enums/currency-code';
 import { CategoryResponse } from '../../core/models/category-response';
 import { ItemResponse } from '../../core/models/item-response';
 import { AccountResponse } from '../../core/models/account-response';
@@ -20,7 +25,14 @@ import { UnitCategory } from '../../core/enums/unit-category';
 
 export interface CreateTransactionDialogData {
   accountId: string;
+  currencyCode?: CurrencyCode;
   otherAccounts: AccountResponse[];
+}
+
+/** The two currencies of a transfer that changes currency. */
+export interface CurrencyPair {
+  from: CurrencyCode;
+  to: CurrencyCode;
 }
 
 /**
@@ -98,6 +110,8 @@ export class CreateTransactionDialog implements OnInit {
   private readonly categoryService = inject(CategoryService);
   private readonly itemService = inject(ItemService);
   private readonly apiErrorService = inject(ApiErrorService);
+  private readonly exchangeRateService = inject(ExchangeRateService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly categories = signal<CategoryResponse[]>([]);
   readonly items = signal<ItemResponse[]>([]);
@@ -113,10 +127,15 @@ export class CreateTransactionDialog implements OnInit {
   readonly loadingData = signal(true);
   readonly errorMessage = signal('');
 
+  readonly currencyPair = signal<CurrencyPair | null>(null);
+  readonly suggestedRate = signal<ExchangeRateResponse | null>(null);
+  readonly loadingRate = signal(false);
+
   readonly form = this.fb.nonNullable.group({
     occurredAt: [this.todayIso()],
     categoryId: [''],
     type: [EXPENSE],
+    exchangeRate: [null as number | null],
     items: this.fb.array([this.buildItemGroup()]),
   });
 
@@ -125,6 +144,8 @@ export class CreateTransactionDialog implements OnInit {
   }
 
   ngOnInit(): void {
+    this.suggestExchangeRates();
+
     this.categoryService.getCategories().subscribe({
       next: (cats) => {
         this.categories.set(cats);
@@ -188,6 +209,7 @@ export class CreateTransactionDialog implements OnInit {
         occurredAt: new Date(occurredAt).toISOString(),
         categoryId: categoryId || null,
         ...this.accountsOf(type),
+        exchangeRate: this.currencyPair() ? this.form.controls.exchangeRate.value : null,
         items: items.map((i) => ({
           itemId: i.itemId || null,
           totalPrice: i.totalPrice,
@@ -209,6 +231,58 @@ export class CreateTransactionDialog implements OnInit {
 
   onCancel(): void {
     this.dialogRef.close(false);
+  }
+
+  /** Returns the ISO 4217 letter code of a numeric currency code (e.g. 348 -> "HUF"). */
+  currencyAlpha(code: CurrencyCode): string {
+    return CurrencyCode[code].toUpperCase();
+  }
+
+  /**
+   * Fills the exchange rate with the suggestion of the backend whenever a transfer to an account of
+   * another currency is selected or its date changes. The suggestion is only a starting value: the user
+   * can overwrite it with the rate they actually got, and it is what the user leaves there that is sent.
+   */
+  private suggestExchangeRates(): void {
+    const { type, occurredAt, exchangeRate } = this.form.controls;
+
+    combineLatest([
+      type.valueChanges.pipe(startWith(type.value)),
+      occurredAt.valueChanges.pipe(startWith(occurredAt.value)),
+    ])
+      .pipe(
+        switchMap(([selectedType, date]) => {
+          const pair = this.currencyPairOf(selectedType);
+          this.currencyPair.set(pair);
+          this.suggestedRate.set(null);
+          exchangeRate.setValue(null);
+
+          if (!pair || !date) {
+            this.loadingRate.set(false);
+            return EMPTY;
+          }
+
+          this.loadingRate.set(true);
+          return this.exchangeRateService.getExchangeRate(pair.from, pair.to, date).pipe(
+            catchError(() => of(null)),
+            finalize(() => this.loadingRate.set(false)),
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((suggestion) => {
+        this.suggestedRate.set(suggestion);
+        exchangeRate.setValue(suggestion?.rate ?? null);
+      });
+  }
+
+  /** Returns the currencies of a transfer to an account of another currency, otherwise null. */
+  private currencyPairOf(type: TransactionType): CurrencyPair | null {
+    const from = this.data.currencyCode;
+    if (type.kind !== 'transfer' || from === undefined) return null;
+
+    const to = this.data.otherAccounts.find((a) => a.id === type.toAccountId)?.currencyCode;
+    return to === undefined || to === from ? null : { from, to };
   }
 
   /** Returns the account the money leaves and the account it arrives at. */

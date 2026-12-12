@@ -120,6 +120,7 @@ public sealed class UserServiceTests
             new ForgotPasswordRequestValidator(),
             new LoginRequestValidator(),
             new RefreshRequestValidator(),
+            new ResendVerificationRequestValidator(),
             new ResetPasswordRequestValidator(),
             new VerifyEmailRequestValidator()
         );
@@ -213,6 +214,24 @@ public sealed class UserServiceTests
     private async Task<string> RequestPasswordResetAsync(string email)
     {
         Result result = await _service.ForgotPasswordAsync(new()
+        {
+            Email = email
+        });
+
+        ResultAssert.IsSuccess(result);
+        LinkTokensToUsers();
+
+        return _sentEmails[^1].Token;
+    }
+
+    /// <summary>
+    /// Requests a new email verification email for the specified email address.
+    /// </summary>
+    /// <param name="email">The email address of the user.</param>
+    /// <returns>The plain email verification token sent to the user.</returns>
+    private async Task<string> ResendVerificationAsync(string email)
+    {
+        Result result = await _service.ResendVerificationAsync(new()
         {
             Email = email
         });
@@ -440,6 +459,135 @@ public sealed class UserServiceTests
             Messages.Service("InvalidEmailVerificationToken")
         );
         Assert.That(user.IsEmailVerified, Is.False);
+    }
+
+    [Test]
+    public async Task AResendVerificationRequestReplacesThePreviousTokenAndEmailsTheNewOneAfterItIsCommitted()
+    {
+        User user = SeedUser("user@example.com", isEmailVerified: false);
+        Token previousToken = new()
+        {
+            Id = Guid.NewGuid(),
+            Hash = "previous-hash",
+            ExpiryAt = DateTime.UtcNow.AddHours(1),
+            Type = ETokenType.EmailVerification,
+            UserId = user.Id
+        };
+        _tokens.Seed(previousToken);
+
+        string plainToken = await ResendVerificationAsync(" USER@example.com ");
+
+        Token storedToken = _tokens.Entities.Single();
+        SentEmail email = _sentEmails.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_tokens.Deleted, Is.EqualTo([previousToken]));
+            Assert.That(email.Kind, Is.EqualTo("verification"));
+            Assert.That(email.Address, Is.EqualTo(user.Email));
+            Assert.That(storedToken.Hash, Is.Not.EqualTo(plainToken));
+            Assert.That(storedToken.Type, Is.EqualTo(ETokenType.EmailVerification));
+            Assert.That(storedToken.UserId, Is.EqualTo(user.Id));
+            Assert.That(
+                storedToken.ExpiryAt,
+                Is.EqualTo(
+                    DateTime.UtcNow.AddHours(Expirations.EmailVerificationHours)
+                ).Within(Tolerance)
+            );
+            Assert.That(email.CommittedBeforeSend, Is.True);
+        }
+    }
+
+    [Test]
+    public async Task AResentTokenVerifiesTheEmailAddressAndRevokesThePreviousOne()
+    {
+        string previousToken = await RegisterAsync("user@example.com");
+        string newToken = await ResendVerificationAsync("user@example.com");
+
+        Result previous = await _service.VerifyEmailAsync(new()
+        {
+            Token = previousToken
+        });
+        Result current = await _service.VerifyEmailAsync(new()
+        {
+            Token = newToken
+        });
+
+        ResultAssert.HasError(
+            previous,
+            nameof(VerifyEmailRequest.Token),
+            Messages.Service("InvalidEmailVerificationToken")
+        );
+        ResultAssert.IsSuccess(current);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_users.Created.Single().IsEmailVerified, Is.True);
+            Assert.That(_tokens.Entities, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task AResendVerificationRequestKeepsTheTokensOfOtherTypesAndUsers()
+    {
+        User user = SeedUser("user@example.com", isEmailVerified: false);
+        await RequestPasswordResetAsync(user.Email);
+        await RegisterAsync("other@example.com");
+
+        await ResendVerificationAsync(user.Email);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(
+                _tokens.Entities.Count(t => t.UserId == user.Id && t.Type == ETokenType.PasswordReset),
+                Is.EqualTo(1)
+            );
+            Assert.That(
+                _tokens.Entities.Count(t => t.UserId == user.Id && t.Type == ETokenType.EmailVerification),
+                Is.EqualTo(1)
+            );
+            Assert.That(
+                _tokens.Entities.Count(t => t.UserId != user.Id && t.Type == ETokenType.EmailVerification),
+                Is.EqualTo(1),
+                "The verification token of another user must remain."
+            );
+        }
+    }
+
+    [TestCase("nobody@example.com")]
+    [TestCase("verified@example.com")]
+    public async Task AResendVerificationRequestForAnUnknownOrVerifiedEmailSucceedsWithoutAnEmail(string email)
+    {
+        SeedUser("verified@example.com");
+
+        Result result = await _service.ResendVerificationAsync(new()
+        {
+            Email = email
+        });
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_tokens.Created, Is.Empty);
+            Assert.That(_sentEmails, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task AnInvalidResendVerificationRequestIsRejected()
+    {
+        Result result = await _service.ResendVerificationAsync(new()
+        {
+            Email = "not-an-email"
+        });
+
+        ResultAssert.HasError(
+            result,
+            nameof(ResendVerificationRequest.Email),
+            Messages.Request("EmailInvalid")
+        );
+        Assert.That(_sentEmails, Is.Empty);
     }
 
     [Test]
@@ -715,14 +863,16 @@ public sealed class UserServiceTests
     }
 
     [Test]
-    public async Task NoResetTokenIsCreatedForAnUnknownEmail()
+    public async Task AnUnknownEmailSucceedsWithoutCreatingAResetTokenOrSendingAnEmail()
     {
         SeedUser("user@example.com");
 
-        await _service.ForgotPasswordAsync(new()
+        Result result = await _service.ForgotPasswordAsync(new()
         {
             Email = "nobody@example.com"
         });
+
+        ResultAssert.IsSuccess(result);
 
         using (Assert.EnterMultipleScope())
         {

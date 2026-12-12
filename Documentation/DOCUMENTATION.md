@@ -45,6 +45,7 @@ The application supports two user roles:
 | Rate limiting | **ASP.NET Core rate limiting middleware** | Part of the shared framework, so no third-party dependency is needed. The sliding-window algorithm was chosen over a fixed window because a fixed window allows a double burst around the period boundary. |
 | Password hashing | **ASP.NET Core Identity `PasswordHasher<T>`** | Provides PBKDF2-based hashing with a built-in rehash path (`SuccessRehashNeeded`), so password security can be upgraded transparently without breaking existing sessions. |
 | Email delivery | **Resend SDK** | Resend offers template-based transactional email with a minimal SDK. Templates for email-verification and password-reset are maintained in the Resend dashboard and referenced by GUID, keeping HTML out of source control. |
+| Exchange rates | **Frankfurter API (version 1) + hosted `BackgroundService`** | Frankfurter is a free, open-source API over the daily reference rates of the European Central Bank: it needs no API key, and the ECB rates come from a single official source, so cross rates derived from them stay consistent. Version 1 is used because it serves the ECB data only. It is deprecated in favour of version 2 but remains available, and the base URL is configurable. A hosted `BackgroundService` inside the API process was chosen over a separate worker container: it needs no extra image, build, scan or deployment, which suits a single-user system, and it reuses the existing services, repositories and transaction manager. |
 | Secrets management | **SecureStore** | Sensitive configuration values (JWT signing key, token HMAC secrets, Resend API key) are stored in an encrypted `secrets.bin` file rather than plain `appsettings.json` or environment variables, reducing accidental exposure. |
 | API documentation | **Swashbuckle / Swagger** | Auto-generates an OpenAPI spec from controller attributes, giving developers a browsable, testable API surface with zero extra effort. |
 | Static analysis | **.NET analyzers + `.editorconfig` + `dotnet format`** | The built-in .NET analyzers run on every build with the recommended rule set of the latest analysis level, and `EnforceCodeStyleInBuild` makes the compiler enforce the C# code style and naming rules of the root `.editorconfig` too, so the IDE, `dotnet build` and `dotnet format --verify-no-changes` report the same findings. Every warning is treated as an error, locally as well as in CI, so a build with any finding fails. No third-party analyzer package is needed. |
@@ -73,10 +74,10 @@ The application supports two user roles:
 | Database | **PostgreSQL 19 (Alpine)** | A robust, open-source relational database. The Alpine image keeps the container footprint small. PostgreSQL's support for `uuid` primary keys, precise `numeric` types, and JSON fits the data model well. |
 | Web server | **nginx (unprivileged image)** | Serves the built Angular bundle in the frontend container. It is small, fast at serving static files, and the `nginx/nginx-unprivileged` image runs as a non-root user out of the box. The slim Alpine variant of the stable line is used: it is rebuilt weekly on the current Alpine release and leaves out the dynamic modules and `curl`, which this configuration does not need, so the image has fewer packages to scan and patch. The older `nginxinc/nginx-unprivileged` images are no longer updated since NGINX 1.30.6. The configuration adds the SPA fallback to `index.html`, caching rules for the hashed bundle files, gzip compression, and the security headers. |
 | Containerisation | **Docker Compose** | A single `docker-compose.yml` runs the database, the backend API and the frontend. Settings come from a git-ignored `.env` file (template: `.env.example`), and the database keeps its data in a named volume. The API image is built by a multi-stage `Backend/Dockerfile`: the .NET SDK is only used in the build stage, and the runtime image runs as a non-root user and contains no secrets. The API only starts once the database health check passes, and its own `GET /health` check lets Compose wait for a usable service. The frontend image is built by a multi-stage `Frontend/Dockerfile`: Node.js only exists in the build stage, and the runtime image is an unprivileged nginx serving the static bundle with its own `GET /health` check. All ports are published on the loopback interface only. |
-| Dockerfile linting | **hadolint** | `hadolint` checks both Dockerfiles against the Dockerfile best-practice rules and runs ShellCheck on the shell commands in the `RUN` steps. The shared `.hadolint.yaml` at the repository root makes every finding fail the check, only allows base images from `mcr.microsoft.com` and Docker Hub, and requires the OCI title, version and source labels on every final image. The tool runs from a `hadolint/hadolint` image pinned by tag and digest, so the rules do not change without a deliberate version bump. The API runtime image installs no extra OS packages: its health check uses the built-in `/dev/tcp` of bash, not `curl`, so the image stays smaller and has one less package to scan and patch. |
+| Dockerfile linting | **hadolint** | `hadolint` checks both Dockerfiles against the Dockerfile best-practice rules and runs ShellCheck on the shell commands in the `RUN` steps. The shared `.hadolint.yaml` at the repository root makes every finding fail the check, only allows base images from `mcr.microsoft.com` and Docker Hub, and requires the OCI title, version and source labels on every final image. The tool runs from a `hadolint/hadolint` image pinned by tag and digest, so the rules do not change without a deliberate version bump. The API runtime image installs no extra OS packages, it only upgrades the packages of the base image (`apt-get upgrade`, like `apk upgrade` in the frontend image): its health check uses the built-in `/dev/tcp` of bash, not `curl`, so the image stays smaller and has one less package to scan and patch. |
 | Continuous integration | **GitHub Actions** | `.github/workflows/ci.yml` runs on every pull request to and every push to `main` (the release branch) and `dev` (the working branch). The backend and frontend static checks, the backend and frontend unit tests, the Dockerfile lint, a secret scan and the unit tests of the security gate run in parallel; the images are built only once all of them pass. The built images are then scanned, and the built API image is started with its database, smoke tested, and integration tested over HTTP. Each image is built once and saved as an archive with a SHA-256 checksum and a `build-info.json`, so the later jobs check exactly the built artifact instead of a rebuild. Every job has read-only access, no job uses secrets, and every action is pinned to a full commit SHA. GitHub Actions was chosen because the repository is hosted on GitHub, so the results appear directly on the commits and pull requests. |
-| Integration testing | **NUnit against the built image + PostgreSQL** | The integration tests call the API over HTTP as it is delivered: the image the CI pipeline built, started through `docker-compose.yml` with its PostgreSQL database. A real database instead of an in-memory provider is the point: the migrations, the unique indexes, the delete behaviours and the SQL translation of the queries only show their real behaviour on PostgreSQL. A Compose override changes only settings, never the image: a throwaway SecureStore, a raised rate limit (every test request comes from one address), and an optional `Resend:ApiUrl` that sends the emails to a small recording stub, so registration, verification and password reset are tested end to end without a Resend key. A smoke test runs first, so a broken image fails fast. |
-| Image scanning | **Trivy + security gate** | Trivy (pinned version, installed only after its SHA-256 is verified) produces a CycloneDX SBOM and a vulnerability report of each built image archive. A separate gate script (`.github/scripts/security_gate.py`) applies `.github/security-policy.json` and returns PASS, BLOCK or ERROR: CRITICAL and HIGH findings block, an incomplete report, a report about another image or a vulnerability database older than 24 hours is an ERROR, and an accepted finding needs a narrow, owned exception with an expiry. Keeping the scanner and the decision separate keeps the policy readable, reviewable and testable on its own; the gate has its own unit tests. The reports and the decision are kept as a run artifact. The same Trivy release also scans the source for committed secrets. |
+| Integration testing | **NUnit against the built image + PostgreSQL** | The integration tests call the API over HTTP as it is delivered: the image the CI pipeline built, started through `docker-compose.yml` with its PostgreSQL database. A real database instead of an in-memory provider is the point: the migrations, the unique indexes, the delete behaviours and the SQL translation of the queries only show their real behaviour on PostgreSQL. A Compose override changes only settings, never the image: a throwaway SecureStore, a raised rate limit (every test request comes from one address), and an optional `Resend:ApiUrl` that sends the emails to a small recording stub, so registration, verification and password reset are tested end to end without a Resend key. An `ExchangeRates:ApiUrl` setting does the same for the background worker: it fetches fixed euro rates from a second stub instead of the Frankfurter API, so the run does not depend on the network and the stored rates are known in advance. A smoke test runs first, so a broken image fails fast. |
+| Image scanning | **Trivy + security gate** | Trivy (pinned version, installed only after its SHA-256 is verified) produces a CycloneDX SBOM and a vulnerability report of each built image archive. A separate gate script (`.github/scripts/security_gate.py`) applies `.github/security-policy.json` and returns PASS, BLOCK or ERROR: CRITICAL and HIGH findings block, an incomplete report, a report about another image or a vulnerability database older than 24 hours is an ERROR, and an accepted finding needs a narrow, owned exception with an expiry. Keeping the scanner and the decision separate keeps the policy readable, reviewable and testable on its own, the gate has its own unit tests. The reports and the decision are kept as a run artifact. The same Trivy release also scans the source for committed secrets. On `main`, the `publish` job pushes the exact scanned archive to GitHub Container Registry by digest and attaches a signed build provenance and the SBOM to that digest (`actions/attest-*`, keyless, using the run's OIDC identity), so the origin and the inventory of a published image can be verified with `gh attestation verify`. The expected image ID and archive checksum are passed between jobs as job outputs, not only inside the artifact, so replacing the artifact is detected. |
 | Dependency updates | **Dependabot** | `.github/dependabot.yml` checks daily and opens pull requests against `dev` for the pinned action SHAs, the NuGet and npm packages and the base images, so pinning does not turn into silently outdated dependencies. Every update goes through the full pipeline. |
 
 ---
@@ -118,11 +119,13 @@ PocketAdvisor.Responses            ← Outbound DTO records returned to clients
 
 - **Infrastructure behind service interfaces.** Controllers only translate between HTTP and service calls. Outgoing email is sent by `ResendEmailClient`, which wraps the Resend SDK and builds the verification and password-reset links from the frontend options. Clients are gateways to external systems, not business services: they do not inherit `BaseService` or implement `IBaseService`, so they cannot be exposed through a controller. `UserService` depends on `IEmailClient` like it depends on a repository, and dispatches the email after the token is committed, so plain one-time tokens never leave the service layer.
 
+- **Background worker for the exchange rates.** `ExchangeRateWorker` is a hosted `BackgroundService` registered in `Program.cs`. It starts after the migrations have been applied, updates the rates once right away, then every `ExchangeRates:RefreshIntervalHours` hours (a `PeriodicTimer`). Each run creates its own service scope and calls `IExchangeRateService.UpdateExchangeRatesAsync`, which fetches the euro rates of the last `ExchangeRates:BackfillDays` days through `IExchangeRateClient` (`FrankfurterExchangeRateClient`, a typed `HttpClient` with a configured timeout) and stores only the rows that are missing. The published rates never change, so a run is idempotent, and a missed run or a restart is covered by the backfill window. Like the other services, the service does not throw for expected failures: an unreachable API, a timeout or a response in an unexpected format is logged and returned as a failed `Result`. The worker logs a failed result as a warning, and also catches any unexpected exception (for example a database error), because an exception escaping a `BackgroundService` would stop the whole application. The health check does not depend on the external API, so an outage of Frankfurter never makes the API unhealthy.
+
 - **Centralised exception middleware.** `ExceptionHandlingMiddleware` sits at the top of the pipeline and catches any unhandled exception, logging it and returning a structured `ProblemDetails` JSON response with status 500. In Development mode the actual exception message is included; in production a generic message is used.
 
 - **No-tracking by default.** The `DbContext` is configured with `QueryTrackingBehavior.NoTracking` globally. Tracking is only enabled explicitly (via `asTracking: true`) in the handful of places where EF Core change tracking is needed (e.g. updating a user's password hash in place).
 
-- **Strongly-typed configuration.** Each configuration section (JWT, token expirations, frontend URLs, SecureStore paths) is bound to a dedicated options class (e.g. `JsonWebTokenOptions`) and injected via `IOptions<T>`. Data annotations on these classes cause the application to fail fast at startup if required values are missing.
+- **Strongly-typed configuration.** Each configuration section (JWT, token expirations, frontend URLs, exchange rates, SecureStore paths) is bound to a dedicated options class (e.g. `JsonWebTokenOptions`) and injected via `IOptions<T>`. Data annotations on these classes cause the application to fail fast at startup if required values are missing.
 
 ### 3.2 Frontend Architecture
 
@@ -200,6 +203,7 @@ Transaction
  ├── categoryId (FK → Category, Restrict on delete)
  ├── fromAccountId (FK → Account, nullable — null means income)
  ├── toAccountId (FK → Account, nullable — null means expense)
+ ├── exchangeRate (decimal 18,10, nullable — set only on transfers between accounts of different currencies)
  └── TransactionItems[]
 
 TransactionItem  (composite PK: transactionId + itemId)
@@ -207,6 +211,12 @@ TransactionItem  (composite PK: transactionId + itemId)
  ├── itemId (FK → Item, Restrict on delete)
  ├── totalPrice (decimal 18,2)
  └── amount (Quantity value object: value decimal 18,6 + unit enum)
+
+ExchangeRate  (composite PK: base + target + date)
+ ├── base (ISO 4217 numeric enum — always EUR, the base of the ECB reference rates)
+ ├── target (ISO 4217 numeric enum)
+ ├── date (date of publication, no rows for weekends and bank holidays)
+ └── rate (decimal 18,6 — units of target worth one unit of base)
 
 Token
  ├── id (PK, UUID)
@@ -223,6 +233,10 @@ Token
 | set | null | Expense (money leaves an account) |
 | null | set | Income (money enters an account) |
 | set | set | Transfer between two accounts |
+
+`ExchangeRate` rows are written only by the background worker and are not exposed through the API. Only euro-based rates are stored, the rate between two other currencies is derived from their euro rates. Currencies of the ECB data that `ECurrencyCode` does not define are skipped, and currencies that the ECB does not publish have no rows at all.
+
+**Transfers between currencies:** the item prices of a transaction are always in the currency of its source account (or of the destination account for an income). A transfer between accounts of different currencies must carry an `exchangeRate`: the number of destination currency units worth one source currency unit, which is stored on the transaction. The source account loses the prices unchanged, and the destination account receives each price multiplied by the stored rate, rounded to two decimal places (PostgreSQL rounds a half away from zero). Storing the rate instead of looking it up when the balance is calculated keeps past balances fixed when new rates arrive, and still lets an item be removed from the transfer later. The stored ECB rates are only a suggestion: `GET /api/exchange-rates` derives the rate of the transfer's date from the euro rates of the same day (or, for weekends, bank holidays and today's not yet published rate, of the nearest earlier day that has both currencies, at most `ExchangeRates:MaxRateAgeDays` days back), and the frontend fills it into the rate field, but the user can enter the rate their bank actually applied. A cross-currency transfer without a rate is rejected with `400 Bad Request`, and so is a rate on any other transaction (an income, an expense, or a transfer in one currency). The rate must be positive and fit the stored precision (`decimal 18,10`: 8 digits before and 10 after the decimal point).
 
 The `Quantity` value object stored in `TransactionItem.Amount` is a fully comparable, hashable type that supports cross-unit comparison within the same physical category (e.g. grams vs kilograms) using conversion factors defined in enum extensions.
 
@@ -249,6 +263,7 @@ The refresh token never appears in a request or response body. It is exchanged o
 | POST | `/api/users` | None | Register a new user; triggers verification email |
 | POST | `/api/users/verify-email` | None | Verify email using a one-time token |
 | POST | `/api/users/forgot-password` | None | Send a password-reset email |
+| POST | `/api/users/resend-verification` | None | Send a new verification email, revoking the earlier links |
 | POST | `/api/users/reset-password` | None | Reset password using a one-time token |
 
 ### Accounts
@@ -271,6 +286,12 @@ The refresh token never appears in a request or response body. It is exchanged o
 | POST | `/api/categories/global` | Admin | Create a global category |
 | PATCH | `/api/categories/global/{id}/name` | Admin | Rename a global category |
 | DELETE | `/api/categories/global/{id}` | Admin | Delete a global category |
+
+### Exchange rates
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/api/exchange-rates?from={code}&to={code}&date={yyyy-MM-dd}` | User | Suggest the rate between two currencies (ISO 4217 numeric codes) for a date from the stored ECB rates. |
 
 ### Items
 
@@ -335,7 +356,7 @@ The anonymous authentication endpoints are protected by the ASP.NET Core rate li
 
 | Policy | Endpoints | Default limit |
 |---|---|---|
-| `PocketAdvisorAuthenticationRateLimiterPolicy` | `POST /api/sessions/login`, and every `/api/users` endpoint (register, verify-email, forgot-password, reset-password) | 5 requests / 60 s |
+| `PocketAdvisorAuthenticationRateLimiterPolicy` | `POST /api/sessions/login`, and every `/api/users` endpoint (register, verify-email, forgot-password, resend-verification, reset-password) | 5 requests / 60 s |
 | `PocketAdvisorRefreshRateLimiterPolicy` | `POST /api/sessions/refresh`, `POST /api/sessions/logout` | 30 requests / 60 s |
 
 The refresh endpoint is more permissive because the Angular interceptor calls it automatically whenever a JWT expires, so several users sharing a single NAT address would otherwise exhaust a strict limit through normal use. The limits are read from the `RateLimiting` section of `appsettings.json` at startup, where a missing or non-positive value aborts startup. The window is divided into six segments, and queueing is disabled so that excess requests are rejected immediately rather than delayed.
@@ -386,6 +407,7 @@ Sensitive values (JWT signing key, HMAC secrets for the three token types, Resen
   - A category (global or personal).
   - A source account (null for income), a destination account (null for expense), or both (transfer).
   - One or more items, each with a total price and a quantity (value + unit).
+- A transfer between accounts of different currencies needs an exchange rate.
 - A user can view all transactions for a given account, or all transactions that include a given item.
 - A user can delete an entire transaction (including all its items).
 - A user can remove a single item from a transaction, provided it is not the only item.
@@ -439,9 +461,11 @@ The API is designed to conform to REST principles:
 - All layers (repositories, services, middleware) emit structured log messages via `ILogger<T>` with appropriate severity levels.
 - Log messages include contextual data (entity names, user IDs, transaction IDs) using structured logging syntax so they can be filtered and queried in any log aggregation system.
 - The exception middleware includes the `TraceIdentifier` of the HTTP context in error log entries for correlation.
+- Every exchange rate update logs the number of newly stored rates and the date of the newest one. If the newest stored rate is older than `ExchangeRates:MaxRateAgeDays` days, a warning is logged, so a worker that keeps failing is visible in the logs even though the API itself stays healthy.
 
 ### Scalability considerations
 
+- The exchange rate worker runs in every API instance. With more than one replica every instance fetches the same rates. This is harmless, because a run only inserts missing rows and a duplicate insert fails on the composite primary key, is logged by the worker and is retried at the next interval, but a dedicated worker or a scheduled job would avoid the duplicate requests.
 - The no-tracking default for EF Core queries avoids unnecessary object graph materialization, reducing memory pressure under load.
 - Lazy-loaded frontend modules keep the initial JavaScript payload small, improving time-to-interactive for first-time visitors.
 - Chart.js is loaded from a CDN rather than bundled, further reducing the application bundle size.

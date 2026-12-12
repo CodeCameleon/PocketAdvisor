@@ -33,6 +33,10 @@
   width: 100%;
 }
 
+.rate-spinner {
+  margin-right: 0.75rem;
+}
+
 /* ─── Items section ────────────────────────────────────────────────────────── */
 
 .items-section {

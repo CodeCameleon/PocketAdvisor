@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Microsoft.EntityFrameworkCore;
 
 namespace PocketAdvisor.Entities;
 
@@ -34,6 +35,14 @@ public class Transaction
     /// If <see langword="null" />, the transaction is considered as an expense.
     /// </summary>
     public required Guid? ToAccountId { get; set; }
+
+    /// <summary>
+    /// The number of destination account currency units worth one unit of the source account currency.<br />
+    /// If <see langword="null" />, the amount is not converted, because the transaction is not a transfer
+    /// between accounts of different currencies.
+    /// </summary>
+    [Precision(18, 10)]
+    public decimal? ExchangeRate { get; set; }
 
     /// <summary>
     /// The navigational property of the category to which the transaction belongs.

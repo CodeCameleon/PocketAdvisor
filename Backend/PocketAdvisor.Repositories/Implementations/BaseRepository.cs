@@ -235,6 +235,23 @@ public abstract partial class BaseRepository<TEntity, TRepository>
         return entities.AsReadOnly();
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TResult>> GetAllAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
+        Expression<Func<TEntity, TResult>> selector, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(selector);
+
+        List<TResult> results = await Entities
+            .Where(predicate)
+            .Select(selector)
+            .ToListAsync(cancellationToken);
+
+        LogEntitiesRetrieved(Logger, results.Count, EntityName);
+
+        return results.AsReadOnly();
+    }
+
     #endregion
 
     #region Update

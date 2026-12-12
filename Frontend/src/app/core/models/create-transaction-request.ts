@@ -5,5 +5,6 @@ export interface CreateTransactionRequest {
   categoryId: string | null;
   fromAccountId: string | null;
   toAccountId: string | null;
+  exchangeRate: number | null;
   items: CreateTransactionItemRequest[];
 }

@@ -4,7 +4,7 @@
 # Build stage: compiles and publishes the application with the .NET SDK.
 # It runs on the platform of the build machine and cross-compiles for the target architecture.
 # -----------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS build
 ARG TARGETARCH
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
@@ -34,7 +34,7 @@ RUN dotnet publish PocketAdvisor.WebApplication/PocketAdvisor.WebApplication.csp
 # Runtime stage: only the ASP.NET Core runtime and the published output.
 # The SDK, the source code and the intermediate build files are left behind.
 # -----------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
 
 ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor API" \
@@ -42,6 +42,15 @@ LABEL org.opencontainers.image.title="PocketAdvisor API" \
       org.opencontainers.image.source="https://github.com/CodeCameleon/PocketAdvisor"
 ENV APP_VERSION=$APP_VERSION \
     ASPNETCORE_HTTP_PORTS=8080
+
+# Upgrade every package of the base image to its newest release in the Ubuntu
+# repository, the same way the frontend image runs apk upgrade. This picks up fixes
+# such as CVE-2026-136270 (glibc, fixed in 2.43-2ubuntu2.8) as soon as Ubuntu
+# publishes them, without waiting for a rebuilt aspnet:11.0 image. No new packages
+# are installed, and the apt lists are removed so they do not end up in the layer.
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=build /app/publish .

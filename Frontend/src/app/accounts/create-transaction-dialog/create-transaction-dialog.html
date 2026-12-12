@@ -67,6 +67,35 @@
         </mat-select>
       </mat-form-field>
 
+      @if (currencyPair(); as pair) {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
+          <mat-label>
+            Exchange rate (1 {{ currencyAlpha(pair.from) }} in {{ currencyAlpha(pair.to) }})
+          </mat-label>
+
+          <input matInput type="number" formControlName="exchangeRate" min="0" step="any" />
+
+          @if (loadingRate()) {
+            <mat-spinner matSuffix diameter="18" class="rate-spinner" />
+          }
+
+          @if (form.controls.exchangeRate.hasError('serverError')) {
+            <mat-error>
+              {{ form.controls.exchangeRate.getError('serverError') }}
+            </mat-error>
+          } @else if (!loadingRate()) {
+            <mat-hint>
+              @if (suggestedRate(); as suggestion) {
+                Suggested from the ECB rate of {{ suggestion.date }}: {{ suggestion.rate }}. You can
+                enter the rate you actually got.
+              } @else {
+                No ECB rate is stored for this date. Enter the rate you got.
+              }
+            </mat-hint>
+          }
+        </mat-form-field>
+      }
+
       <div class="items-section" formArrayName="items">
         <div class="items-section-header">
           <span class="items-section-label"> Items </span>

@@ -191,6 +191,10 @@
   text-decoration: underline;
 }
 
+.auth-links + .auth-links {
+  margin-top: 0.5rem;
+}
+
 .auth-link-divider {
   margin: 0 0.5rem;
   color: var(--color-neutral-300);

@@ -5,7 +5,7 @@
 # The output is static HTML, JavaScript and CSS, which does not depend on the
 # CPU architecture, so this stage always runs natively on the build machine.
 # -----------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:26-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /src
 
 COPY package.json package-lock.json ./
@@ -21,7 +21,7 @@ RUN npx ng build --configuration $BUILD_CONFIGURATION \
 # Runtime stage: only nginx and the built static files.
 # Node.js, node_modules and the source code are left behind.
 # -----------------------------------------------------------------------------
-FROM nginx/nginx-unprivileged:1.31-alpine-slim AS runtime
+FROM nginx/nginx-unprivileged:1.31-alpine-slim@sha256:bbe2a77dfa00129a3a321f4589d1c2c21d5ffb4be1d7912cca6a596e9357c957 AS runtime
 
 ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor Web" \

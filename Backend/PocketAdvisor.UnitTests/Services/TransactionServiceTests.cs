@@ -98,17 +98,50 @@ public sealed class TransactionServiceTests
     /// </summary>
     /// <param name="name">The name of the account.</param>
     /// <param name="userId">The ID of the user who owns the account.</param>
+    /// <param name="currencyCode">The currency of the account.</param>
     /// <returns>The new account.</returns>
-    private static Account NewAccount(string name, Guid userId)
+    private static Account NewAccount(string name, Guid userId, ECurrencyCode currencyCode = ECurrencyCode.Huf)
     {
         return new()
         {
             Id = Guid.NewGuid(),
             Name = name,
             Balance = 0m,
-            CurrencyCode = ECurrencyCode.Huf,
+            CurrencyCode = currencyCode,
             UserId = userId
         };
+    }
+
+    /// <summary>
+    /// Creates and stores a new euro account of the user.
+    /// </summary>
+    /// <returns>The new account.</returns>
+    private Account SeedEuroAccount()
+    {
+        Account account = NewAccount("Euro", UserId, ECurrencyCode.Eur);
+        _accounts.Seed(account);
+
+        return account;
+    }
+
+    /// <summary>
+    /// Creates a transaction of one item between the specified accounts with the specified exchange rate.
+    /// </summary>
+    /// <param name="from">The account the money leaves, or <see langword="null" /> for an income.</param>
+    /// <param name="to">The account the money arrives at, or <see langword="null" /> for an expense.</param>
+    /// <param name="exchangeRate">The exchange rate given by the user.</param>
+    /// <returns>The result of the operation.</returns>
+    private Task<Result> CreateWithRateAsync(Account? from, Account? to, decimal? exchangeRate)
+    {
+        return _service.CreateTransactionAsync(new()
+        {
+            OccurredAt = DateTime.UtcNow.AddHours(-2),
+            CategoryId = _globalCategory.Id,
+            FromAccountId = from?.Id,
+            ToAccountId = to?.Id,
+            ExchangeRate = exchangeRate,
+            Items = [ItemRequest(_apple, 4000m, 1m, EUnit.Piece)]
+        }, UserId);
     }
 
     /// <summary>
@@ -269,7 +302,98 @@ public sealed class TransactionServiceTests
         }, UserId);
 
         ResultAssert.IsSuccess(result);
-        Assert.That(_transactions.Created.Single().ToAccountId, Is.EqualTo(_savings.Id));
+        Transaction transaction = _transactions.Created.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(transaction.ToAccountId, Is.EqualTo(_savings.Id));
+            Assert.That(transaction.ExchangeRate, Is.Null);
+        }
+    }
+
+    [Test]
+    public async Task ATransferToAnotherCurrencyStoresTheRateGivenByTheUser()
+    {
+        Account euro = SeedEuroAccount();
+
+        Result result = await CreateWithRateAsync(_wallet, euro, 0.00251m);
+
+        ResultAssert.IsSuccess(result);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_transactions.Created.Single().ExchangeRate, Is.EqualTo(0.00251m));
+            Assert.That(_transactionItems.Created.Single().TotalPrice, Is.EqualTo(4000m));
+            Assert.That(_transactionManager.IsCommitted, Is.True);
+        }
+    }
+
+    [Test]
+    public async Task ATransferToAnotherCurrencyNeedsAnExchangeRate()
+    {
+        Account euro = SeedEuroAccount();
+
+        Result result = await CreateWithRateAsync(_wallet, euro, null);
+
+        ResultAssert.HasError(
+            result,
+            nameof(CreateTransactionRequest.ExchangeRate),
+            Messages.Service("TransactionExchangeRateRequired")
+        );
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_transactions.Created, Is.Empty);
+            Assert.That(_transactionManager.IsBegun, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task ATransferInTheSameCurrencyCannotHaveAnExchangeRate()
+    {
+        Result result = await CreateWithRateAsync(_wallet, _savings, 1.5m);
+
+        ResultAssert.HasError(
+            result,
+            nameof(CreateTransactionRequest.ExchangeRate),
+            Messages.Service("TransactionExchangeRateNotApplicable")
+        );
+        Assert.That(_transactions.Created, Is.Empty);
+    }
+
+    [Test]
+    public async Task AnExpenseOrAnIncomeCannotHaveAnExchangeRate()
+    {
+        Account euro = SeedEuroAccount();
+
+        Result expense = await CreateWithRateAsync(euro, null, 400m);
+        Result income = await CreateWithRateAsync(null, euro, 400m);
+
+        using (Assert.EnterMultipleScope())
+        {
+            ResultAssert.HasError(
+                expense,
+                nameof(CreateTransactionRequest.ExchangeRate),
+                Messages.Service("TransactionExchangeRateNotApplicable")
+            );
+            ResultAssert.HasError(
+                income,
+                nameof(CreateTransactionRequest.ExchangeRate),
+                Messages.Service("TransactionExchangeRateNotApplicable")
+            );
+            Assert.That(_transactions.Created, Is.Empty);
+        }
+    }
+
+    [Test]
+    public async Task AnExpenseFromAForeignCurrencyAccountNeedsNoRate()
+    {
+        Account euro = SeedEuroAccount();
+
+        Result result = await CreateWithRateAsync(euro, null, null);
+
+        ResultAssert.IsSuccess(result);
+        Assert.That(_transactions.Created.Single().ExchangeRate, Is.Null);
     }
 
     [Test]
@@ -532,6 +656,7 @@ public sealed class TransactionServiceTests
             Assert.That(response.CategoryId, Is.EqualTo(transaction.CategoryId));
             Assert.That(response.FromAccountId, Is.EqualTo(_wallet.Id));
             Assert.That(response.ToAccountId, Is.Null);
+            Assert.That(response.ExchangeRate, Is.Null);
             Assert.That(response.OccurredAt, Is.EqualTo(transaction.OccurredAt));
             Assert.That(
                 response.Items.Select(i => i.ItemId),
@@ -550,6 +675,18 @@ public sealed class TransactionServiceTests
                 Is.All.EqualTo(100m)
             );
         }
+    }
+
+    [Test]
+    public async Task TheAccountHistoryIncludesTheExchangeRateOfAConvertedTransfer()
+    {
+        Account euro = SeedEuroAccount();
+        Transaction transfer = SeedTransaction(_wallet, euro, _apple);
+        transfer.ExchangeRate = 0.0025m;
+
+        IReadOnlyList<TransactionResponse> transactions = await _service.GetTransactionsAsync(euro.Id, UserId);
+
+        Assert.That(transactions.Single().ExchangeRate, Is.EqualTo(0.0025m));
     }
 
     [Test]

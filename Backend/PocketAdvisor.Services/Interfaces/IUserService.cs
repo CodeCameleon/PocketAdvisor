@@ -64,6 +64,17 @@ public interface IUserService
     Task<Result<SessionResponse>> RefreshAsync(RefreshRequest request);
 
     /// <summary>
+    /// Generates a new email verification token for the given email address, revoking the previous ones,
+    /// and sends out the email verification email asynchronously.
+    /// </summary>
+    /// <param name="request">The email address of the user requesting a new verification email.</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation. The task result contains a
+    /// <see cref="Result" /> indicating the success or failure of the operation.
+    /// </returns>
+    Task<Result> ResendVerificationAsync(ResendVerificationRequest request);
+
+    /// <summary>
     /// Resets the password of a user using the supplied password reset token asynchronously.
     /// </summary>
     /// <param name="request">The password reset token and the new password presented by the client.</param>

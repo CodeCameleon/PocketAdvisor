@@ -42,6 +42,7 @@ describe('ItemDetail', () => {
       categoryId: 'c1',
       fromAccountId: accountId,
       toAccountId: null,
+      exchangeRate: null,
       items: lines.map(([itemId, totalPrice]) => ({
         itemId,
         totalPrice,

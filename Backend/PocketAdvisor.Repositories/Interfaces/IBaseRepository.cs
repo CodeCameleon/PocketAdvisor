@@ -82,6 +82,25 @@ public interface IBaseRepository<TEntity>
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Retrieves the projection of all entities that match the specified predicate asynchronously.<br />
+    /// The projection is translated into the database query, so only the selected values are loaded,
+    /// and aggregations over related entities are evaluated by the database.
+    /// </summary>
+    /// <typeparam name="TResult">The type of the projected values.</typeparam>
+    /// <param name="predicate">The expression used to filter entities.</param>
+    /// <param name="selector">The expression used to project each entity into the result.</param>
+    /// <param name="cancellationToken">The cancellation token to cancel the operation.</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation. The task result contains a read-only list
+    /// of the projections of all entities that match the predicate.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// If the predicate or the selector parameter is <see langword="null" />.
+    /// </exception>
+    Task<IReadOnlyList<TResult>> GetAllAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
+        Expression<Func<TEntity, TResult>> selector, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Updates an existing entity in the database.
     /// </summary>
     /// <param name="entity">The entity to be updated in the database.</param>

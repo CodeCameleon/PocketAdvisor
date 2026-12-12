@@ -3,7 +3,7 @@
 <root>
     <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
         <xsd:element name="root" msdata:IsDataSet="true">
-            
+
         </xsd:element>
     </xsd:schema>
     <resheader name="resmimetype">
@@ -33,9 +33,6 @@
     <data name="InvalidEmailVerificationToken" xml:space="preserve">
         <value>The email verification token is invalid or has expired</value>
     </data>
-    <data name="UserNotFound" xml:space="preserve">
-        <value>No account associated with the provided email address was found</value>
-    </data>
     <data name="InvalidPasswordResetToken" xml:space="preserve">
         <value>The password reset token is invalid or has expired</value>
     </data>
@@ -53,5 +50,14 @@
     </data>
     <data name="TransactionItemUnitCategoryMismatch" xml:space="preserve">
         <value>The unit does not belong to the unit category of the item</value>
+    </data>
+    <data name="ExchangeRatesUnavailable" xml:space="preserve">
+        <value>The exchange rates could not be fetched from the external source</value>
+    </data>
+    <data name="TransactionExchangeRateRequired" xml:space="preserve">
+        <value>The exchange rate is required for a transfer between accounts of different currencies</value>
+    </data>
+    <data name="TransactionExchangeRateNotApplicable" xml:space="preserve">
+        <value>An exchange rate can only be given for a transfer between accounts of different currencies</value>
     </data>
 </root>

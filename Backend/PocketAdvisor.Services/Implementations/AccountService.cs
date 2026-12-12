@@ -1,13 +1,13 @@
 using FluentResults;
 using FluentValidation;
 using FluentValidation.Results;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PocketAdvisor.DbContexts.Interfaces;
 using PocketAdvisor.Entities;
 using PocketAdvisor.Repositories.Interfaces;
 using PocketAdvisor.Requests.Accounts;
 using PocketAdvisor.Responses.Accounts;
+using PocketAdvisor.Services.Constants;
 using PocketAdvisor.Services.Extensions;
 using PocketAdvisor.Services.Interfaces;
 using PocketAdvisor.Services.Resources;
@@ -257,34 +257,24 @@ public sealed partial class AccountService
     {
         LogRetrievingAccounts(Logger, userId);
 
-        IReadOnlyList<Account> accounts = await AccountRepository.GetAllAsync(
+        IReadOnlyList<AccountResponse> response = await AccountRepository.GetAllAsync(
             a => a.UserId == userId,
-            asSplitQuery: true,
-            includes: q => q
-                .Include(a => a.IncomingTransactions!)
-                    .ThenInclude(t => t.TransactionItems!)
-                .Include(a => a.OutgoingTransactions!)
-                    .ThenInclude(t => t.TransactionItems!)
-        );
-
-        List<AccountResponse> response = accounts.Select(a =>
-        {
-            decimal incoming = a.IncomingTransactions?
-                .SelectMany(t => t.TransactionItems ?? [])
-                .Sum(ti => ti.TotalPrice) ?? 0m;
-
-            decimal outgoing = a.OutgoingTransactions?
-                .SelectMany(t => t.TransactionItems ?? [])
-                .Sum(ti => ti.TotalPrice) ?? 0m;
-
-            return new AccountResponse
+            a => new AccountResponse
             {
                 Id = a.Id,
                 Name = a.Name,
-                CalculatedBalance = a.Balance + incoming - outgoing,
+                CalculatedBalance = a.Balance
+                    + a.IncomingTransactions!
+                        .SelectMany(t => t.TransactionItems!, (t, ti) => t.ExchangeRate == null
+                            ? ti.TotalPrice
+                            : Math.Round(ti.TotalPrice * t.ExchangeRate.Value, ExchangeRateConstants.AmountDecimals))
+                        .Sum()
+                    - a.OutgoingTransactions!
+                        .SelectMany(t => t.TransactionItems!)
+                        .Sum(ti => ti.TotalPrice),
                 CurrencyCode = a.CurrencyCode
-            };
-        }).ToList();
+            }
+        );
 
         LogAccountsRetrieved(Logger, response.Count, userId);
 

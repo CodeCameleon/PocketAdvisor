@@ -28,6 +28,11 @@ public sealed class CreateTransactionRequest
     public Guid? ToAccountId { get; set; }
 
     /// <summary>
+    /// The number of destination account currency units worth one unit of the source account currency.
+    /// </summary>
+    public decimal? ExchangeRate { get; set; }
+
+    /// <summary>
     /// The items that are part of this transaction.
     /// </summary>
     public List<CreateTransactionItemRequest>? Items { get; set; }

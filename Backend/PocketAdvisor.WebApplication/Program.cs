@@ -11,6 +11,7 @@ using PocketAdvisor.Services.Extensions;
 using PocketAdvisor.WebApplication.Constants;
 using PocketAdvisor.WebApplication.Extensions;
 using PocketAdvisor.WebApplication.Middlewares;
+using PocketAdvisor.WebApplication.Workers;
 
 // Creates a new web application builder instance.
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -46,6 +47,9 @@ builder.Services.AddResendClient(
 
 // Adds the services to the container.
 builder.Services.AddServices(builder.Configuration);
+
+// Adds the background worker that keeps the exchange rates up to date to the container.
+builder.Services.AddHostedService<ExchangeRateWorker>();
 
 // Adds JWT Bearer authentication to the container.
 builder.Services.AddPocketAdvisorAuthentication(

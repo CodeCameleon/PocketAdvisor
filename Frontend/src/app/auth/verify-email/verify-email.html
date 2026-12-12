@@ -12,13 +12,65 @@
       <span> Your email address has been verified. You can now sign in. </span>
     </div>
   } @else {
-    <div class="error-banner">
-      <mat-icon>error_outline</mat-icon>
+    @if (hasToken()) {
+      <div class="error-banner">
+        <mat-icon>error_outline</mat-icon>
 
-      <span>
-        {{ errorMessage() }}
-      </span>
-    </div>
+        <span>
+          {{ errorMessage() }}
+        </span>
+      </div>
+    }
+
+    @if (resendSubmitted()) {
+      <div class="success-banner">
+        <mat-icon>mark_email_read</mat-icon>
+
+        <span>
+          If this address belongs to an account that is not verified yet, we have sent a new
+          verification link to it. Please check your email.
+        </span>
+      </div>
+    } @else {
+      <p class="instruction-text">
+        @if (hasToken()) {
+          If your link has expired or was already used, enter your email address and we'll send you
+          a new one.
+        } @else {
+          Enter your email address and we'll send you a new verification link.
+        }
+      </p>
+
+      <form [formGroup]="resendForm" (ngSubmit)="onResend()" novalidate class="auth-form">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full-width">
+          <mat-label>Email</mat-label>
+
+          <input matInput type="email" formControlName="email" autocomplete="email" />
+
+          <mat-icon matSuffix>email</mat-icon>
+
+          @if (resendForm.controls.email.hasError('serverError')) {
+            <mat-error>
+              {{ resendForm.controls.email.getError('serverError') }}
+            </mat-error>
+          }
+        </mat-form-field>
+
+        @if (resendErrorMessage()) {
+          <p class="error-message">
+            {{ resendErrorMessage() }}
+          </p>
+        }
+
+        <button mat-flat-button class="submit-button" type="submit" [disabled]="resendLoading()">
+          @if (resendLoading()) {
+            <mat-spinner diameter="20" />
+          } @else {
+            Send New Link
+          }
+        </button>
+      </form>
+    }
   }
 
   <div class="auth-links">

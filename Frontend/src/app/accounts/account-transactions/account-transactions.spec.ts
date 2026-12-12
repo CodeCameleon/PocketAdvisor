@@ -33,6 +33,7 @@ describe('AccountTransactions', () => {
     from: string | null,
     to: string | null,
     prices: number[],
+    exchangeRate: number | null = null,
   ): TransactionResponse {
     return {
       id,
@@ -40,6 +41,7 @@ describe('AccountTransactions', () => {
       categoryId: 'c1',
       fromAccountId: from,
       toAccountId: to,
+      exchangeRate,
       items: prices.map((totalPrice, i) => ({
         itemId: i === 0 ? 'bread' : 'milk',
         totalPrice,
@@ -135,6 +137,22 @@ describe('AccountTransactions', () => {
 
     it('shows a transfer from this account to another one as negative', () => {
       expect(component.transactionAmount(tx('t', '2026-12-02', 'a1', 'a2', [200]))).toBe(-200);
+    });
+
+    it('converts a transfer arriving from another currency with its rate, rounded per item', () => {
+      // 1 HUF = 0.003125 USD: 1000 HUF is 3.125 USD and 1 HUF is 0.003125 USD, rounded to 3.13 and 0.
+      const incoming = tx('t', '2026-12-02', 'a2', 'a1', [1000, 1], 0.003125);
+
+      expect(component.itemPrice(incoming, 1000)).toBe(3.13);
+      expect(component.itemPrice(incoming, 1)).toBe(0);
+      expect(component.transactionAmount(incoming)).toBe(3.13);
+    });
+
+    it('keeps the source currency prices of a converted transfer leaving this account', () => {
+      const outgoing = tx('t', '2026-12-02', 'a1', 'a2', [1000], 0.0025);
+
+      expect(component.itemPrice(outgoing, 1000)).toBe(1000);
+      expect(component.transactionAmount(outgoing)).toBe(-1000);
     });
 
     it('names the items, with a fallback for an unknown item', () => {
@@ -245,6 +263,7 @@ describe('AccountTransactions', () => {
       expect(dialog.open).toHaveBeenCalledWith(CreateTransactionDialog, expect.any(Object));
       expect(dialog.open.mock.calls[0][1].data).toEqual({
         accountId: 'a1',
+        currencyCode: CurrencyCode.Huf,
         otherAccounts: [accounts[1]],
       });
       expect(transactionService.getTransactions).toHaveBeenCalledTimes(1);

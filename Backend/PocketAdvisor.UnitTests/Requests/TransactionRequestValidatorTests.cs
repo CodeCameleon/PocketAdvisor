@@ -102,6 +102,61 @@ public sealed class TransactionRequestValidatorTests
         }), Messages.Request("TransactionAccountsSame"));
     }
 
+    /// <summary>
+    /// Creates a valid transfer request with the specified exchange rate.
+    /// </summary>
+    private static CreateTransactionRequest TransferWithRate(decimal? exchangeRate)
+    {
+        return new()
+        {
+            OccurredAt = DateTime.UtcNow.AddDays(-1),
+            CategoryId = Guid.NewGuid(),
+            FromAccountId = Guid.NewGuid(),
+            ToAccountId = Guid.NewGuid(),
+            ExchangeRate = exchangeRate,
+            Items = [ValidItem()]
+        };
+    }
+
+    [TestCase(null)]
+    [TestCase(400)]
+    [TestCase("0.0025")]
+    public void AnExchangeRateThatFitsTheStoredPrecisionPasses(decimal? exchangeRate)
+    {
+        _validator.TestValidate(TransferWithRate(exchangeRate)).ShouldNotHaveAnyValidationErrors();
+    }
+
+    [Test]
+    public void TheLargestExchangeRateOfTheStoredPrecisionPasses()
+    {
+        // A double test case argument cannot hold this value exactly, so it is a decimal literal here.
+        _validator.TestValidate(TransferWithRate(99_999_999.9999999999m)).ShouldNotHaveAnyValidationErrors();
+    }
+
+    [Test]
+    public void TrailingZerosDoNotCountAsDecimalPlacesOfTheExchangeRate()
+    {
+        _validator.TestValidate(TransferWithRate(0.002500000000000m)).ShouldNotHaveAnyValidationErrors();
+    }
+
+    [TestCase(0)]
+    [TestCase("-1.5")]
+    public void TheExchangeRateMustBePositive(decimal exchangeRate)
+    {
+        _validator.TestValidate(TransferWithRate(exchangeRate))
+            .ShouldHaveValidationErrorFor(r => r.ExchangeRate)
+            .WithErrorMessage(Messages.Request("TransactionExchangeRateNotPositive"));
+    }
+
+    [TestCase("0.00000000001")]
+    [TestCase(100_000_000)]
+    public void AnExchangeRateBeyondTheStoredPrecisionIsRejected(decimal exchangeRate)
+    {
+        _validator.TestValidate(TransferWithRate(exchangeRate))
+            .ShouldHaveValidationErrorFor(r => r.ExchangeRate)
+            .WithErrorMessage(Messages.Request("TransactionExchangeRatePrecision"));
+    }
+
     [Test]
     public void TheOccurrenceTimeIsRequired()
     {

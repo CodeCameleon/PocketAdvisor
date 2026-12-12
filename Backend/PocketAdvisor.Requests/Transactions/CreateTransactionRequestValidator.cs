@@ -31,6 +31,12 @@ public sealed class CreateTransactionRequestValidator
                 !(r.FromAccountId.HasValue && r.ToAccountId.HasValue) || r.FromAccountId != r.ToAccountId
             ).WithMessage(ValidationMessages.TransactionAccountsSame);
 
+        RuleFor(r => r.ExchangeRate).Cascade(CascadeMode.Stop)
+            .GreaterThan(0m).WithMessage(ValidationMessages.TransactionExchangeRateNotPositive)
+            .PrecisionScale(18, 10, ignoreTrailingZeros: true)
+            .WithMessage(ValidationMessages.TransactionExchangeRatePrecision)
+            .When(r => r.ExchangeRate.HasValue);
+
         RuleFor(r => r.Items).Cascade(CascadeMode.Stop)
             .NotNull().WithMessage(ValidationMessages.TransactionItemsRequired)
             .NotEmpty().WithMessage(ValidationMessages.TransactionItemsRequired);

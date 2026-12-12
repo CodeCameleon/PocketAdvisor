@@ -135,6 +135,7 @@ export class AccountTransactions implements OnInit {
       restoreFocus: true,
       data: {
         accountId: this.accountId,
+        currencyCode: this.account()?.currencyCode,
         otherAccounts: this.allAccounts.filter((a) => a.id !== this.accountId),
       },
     });
@@ -164,8 +165,19 @@ export class AccountTransactions implements OnInit {
   /** Returns the net amount of a transaction relative to this account.
    *  Positive when money flows in (toAccountId matches), negative when money flows out. */
   transactionAmount(tx: TransactionResponse): number {
-    const total = tx.items.reduce((sum, item) => sum + item.totalPrice, 0);
+    const total = tx.items.reduce((sum, item) => sum + this.itemPrice(tx, item.totalPrice), 0);
     return tx.toAccountId === this.accountId ? total : -total;
+  }
+
+  /** Returns the price of an item in the currency of this account.
+   *  Item prices are in the currency of the source account, so a transfer arriving from an account
+   *  of another currency is converted with the rate stored on it, rounded to cents per item,
+   *  the same way the backend calculates the balance. */
+  itemPrice(tx: TransactionResponse, totalPrice: number): number {
+    if (tx.toAccountId !== this.accountId || tx.exchangeRate === null) return totalPrice;
+
+    // toFixed removes the floating-point noise first, so 1.005 * 100 rounds up to 101 as expected.
+    return Math.round(Number((totalPrice * tx.exchangeRate * 100).toFixed(6))) / 100;
   }
 
   private loadData(): void {
