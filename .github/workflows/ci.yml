@@ -14,7 +14,8 @@ on:
   push:
     branches: [main, dev]
 
-# Every job only reads the repository. No job uses secrets.
+# Every job only reads the repository, except publish (main only), which also gets the
+# package and attestation permissions of its own. No job uses repository secrets.
 permissions:
   contents: read
 
@@ -91,7 +92,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backend-unit-test-results-${{ github.sha }}
+          name: backend-unit-test-results-${{ github.sha }}-${{ github.run_attempt }}
           path: Backend/TestResults/
           retention-days: 14
           if-no-files-found: warn
@@ -151,7 +152,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: frontend-unit-test-results-${{ github.sha }}
+          name: frontend-unit-test-results-${{ github.sha }}-${{ github.run_attempt }}
           path: Frontend/TestResults/
           retention-days: 14
           if-no-files-found: warn
@@ -210,6 +211,14 @@ jobs:
     needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, gate-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The expected identity of each archive travels as job outputs, not inside the artifact.
+    # A job that downloads the artifact compares it with these values, so replacing the
+    # archives together with SHA256SUMS and build-info.json would be detected.
+    outputs:
+      api_image_id: ${{ steps.save.outputs.api_image_id }}
+      web_image_id: ${{ steps.save.outputs.web_image_id }}
+      api_sha256: ${{ steps.save.outputs.api_sha256 }}
+      web_sha256: ${{ steps.save.outputs.web_sha256 }}
     env:
       APP_VERSION: ${{ github.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -231,6 +240,7 @@ jobs:
           --tag "pocketadvisor-web:${APP_VERSION}"
           Frontend
       - name: Save the images with checksums and build information
+        id: save
         run: |
           mkdir dist
           for image in pocketadvisor-api pocketadvisor-web; do
@@ -263,9 +273,16 @@ jobs:
             }' > dist/build-info.json
 
           cat dist/SHA256SUMS dist/build-info.json
+
+          {
+            echo "api_image_id=$(jq --raw-output '.images["pocketadvisor-api"].image_id' dist/build-info.json)"
+            echo "web_image_id=$(jq --raw-output '.images["pocketadvisor-web"].image_id' dist/build-info.json)"
+            echo "api_sha256=$(grep ' pocketadvisor-api.tar$' dist/SHA256SUMS | cut --delimiter=' ' --fields=1)"
+            echo "web_sha256=$(grep ' pocketadvisor-web.tar$' dist/SHA256SUMS | cut --delimiter=' ' --fields=1)"
+          } >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-images-${{ github.sha }}
+          name: candidate-images-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/
           retention-days: 7
           if-no-files-found: error
@@ -289,6 +306,9 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       REPORT_DIR: reports/${{ matrix.image }}
+      # What the build job reported through its outputs (not read from the artifact).
+      EXPECTED_IMAGE_ID: ${{ matrix.image == 'pocketadvisor-api' && needs.build.outputs.api_image_id || needs.build.outputs.web_image_id }}
+      EXPECTED_SHA256: ${{ matrix.image == 'pocketadvisor-api' && needs.build.outputs.api_sha256 || needs.build.outputs.web_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -298,15 +318,19 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-images-${{ github.sha }}
+          name: candidate-images-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/
       - name: Verify the archives and identify the image
         run: |
           (cd dist && sha256sum --check --strict SHA256SUMS)
+          actual_sha256="$(sha256sum "dist/${IMAGE}.tar" | cut --delimiter=' ' --fields=1)"
+          if [ -z "${EXPECTED_SHA256}" ] || [ "${actual_sha256}" != "${EXPECTED_SHA256}" ]; then
+            echo "The archive has SHA-256 ${actual_sha256}, but the build job reported '${EXPECTED_SHA256}'." >&2
+            exit 1
+          fi
           image_id="$(bash .github/scripts/image-config-digest.sh "dist/${IMAGE}.tar")"
-          recorded_id="$(jq --raw-output --arg image "${IMAGE}" '.images[$image].image_id' dist/build-info.json)"
-          if [ "${image_id}" != "${recorded_id}" ]; then
-            echo "The archive holds ${image_id}, but the build recorded ${recorded_id}." >&2
+          if [ -z "${EXPECTED_IMAGE_ID}" ] || [ "${image_id}" != "${EXPECTED_IMAGE_ID}" ]; then
+            echo "The archive holds ${image_id}, but the build job reported '${EXPECTED_IMAGE_ID}'." >&2
             exit 1
           fi
           echo "IMAGE_ID=${image_id}" >> "${GITHUB_ENV}"
@@ -358,7 +382,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: security-reports-${{ matrix.image }}-${{ github.sha }}
+          name: security-reports-${{ matrix.image }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ env.REPORT_DIR }}/
           retention-days: 14
           if-no-files-found: warn
@@ -370,6 +394,9 @@ jobs:
     timeout-minutes: 25
     env:
       IMAGE: pocketadvisor-api
+      # What the build job reported through its outputs (not read from the artifact).
+      EXPECTED_IMAGE_ID: ${{ needs.build.outputs.api_image_id }}
+      EXPECTED_SHA256: ${{ needs.build.outputs.api_sha256 }}
       # docker-compose.yml tags the API image with APP_VERSION, so this selects the loaded archive.
       APP_VERSION: ${{ github.sha }}
       # Every docker compose command of the job uses the repository's file and the test override.
@@ -414,7 +441,7 @@ jobs:
           dotnet build PocketAdvisor.IntegrationTests/PocketAdvisor.IntegrationTests.csproj --no-restore -c Release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: candidate-images-${{ github.sha }}
+          name: candidate-images-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/
       # The same check as the image scan: the archive must be the one the build recorded.
       # After loading, the tag must point to exactly the content of that archive, not to anything
@@ -426,10 +453,14 @@ jobs:
         run: |
           archive="dist/${IMAGE}.tar"
           (cd dist && sha256sum --check --strict SHA256SUMS)
+          actual_sha256="$(sha256sum "${archive}" | cut --delimiter=' ' --fields=1)"
+          if [ -z "${EXPECTED_SHA256}" ] || [ "${actual_sha256}" != "${EXPECTED_SHA256}" ]; then
+            echo "The archive has SHA-256 ${actual_sha256}, but the build job reported '${EXPECTED_SHA256}'." >&2
+            exit 1
+          fi
           image_id="$(bash .github/scripts/image-config-digest.sh "${archive}")"
-          recorded_id="$(jq --raw-output --arg image "${IMAGE}" '.images[$image].image_id' dist/build-info.json)"
-          if [ "${image_id}" != "${recorded_id}" ]; then
-            echo "The archive holds ${image_id}, but the build recorded ${recorded_id}." >&2
+          if [ -z "${EXPECTED_IMAGE_ID}" ] || [ "${image_id}" != "${EXPECTED_IMAGE_ID}" ]; then
+            echo "The archive holds ${image_id}, but the build job reported '${EXPECTED_IMAGE_ID}'." >&2
             exit 1
           fi
           config_path="$(tar --extract --to-stdout --file "${archive}" manifest.json | jq --raw-output '.[0].Config')"
@@ -505,7 +536,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-test-results-${{ github.sha }}
+          name: integration-test-results-${{ github.sha }}-${{ github.run_attempt }}
           path: Backend/TestResults/
           retention-days: 14
           if-no-files-found: warn
@@ -518,3 +549,117 @@ jobs:
             exit 0
           fi
           docker compose down --volumes
+
+  # ---------------------------------------------------------------------------
+  # Stage 4: publish. Only a push to main, and only after the image scan, the security gate
+  # and the integration tests passed. The exact scanned archive is pushed to GitHub Container
+  # Registry by digest, and its build provenance and SBOM are attested (signed) for that digest.
+  # ---------------------------------------------------------------------------
+
+  publish:
+    name: Publish (${{ matrix.image }})
+    needs: [build, image-scan, integration-tests]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The only job with more than read access: the package push uses the run's own token,
+    # and the attestations are signed with the run's OIDC identity (no stored key or secret).
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [pocketadvisor-api, pocketadvisor-web]
+    env:
+      IMAGE: ${{ matrix.image }}
+      EXPECTED_IMAGE_ID: ${{ matrix.image == 'pocketadvisor-api' && needs.build.outputs.api_image_id || needs.build.outputs.web_image_id }}
+      EXPECTED_SHA256: ${{ matrix.image == 'pocketadvisor-api' && needs.build.outputs.api_sha256 || needs.build.outputs.web_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-images-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+      # The SBOM that image-scan made from this very archive.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-reports-${{ matrix.image }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: reports/
+      # The same checks as in the image scan, so what is published is exactly what the build
+      # job reported, which is exactly what was scanned and tested.
+      - name: Verify the archive and the SBOM
+        run: |
+          archive="dist/${IMAGE}.tar"
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          actual_sha256="$(sha256sum "${archive}" | cut --delimiter=' ' --fields=1)"
+          if [ -z "${EXPECTED_SHA256}" ] || [ "${actual_sha256}" != "${EXPECTED_SHA256}" ]; then
+            echo "The archive has SHA-256 ${actual_sha256}, but the build job reported '${EXPECTED_SHA256}'." >&2
+            exit 1
+          fi
+          image_id="$(bash .github/scripts/image-config-digest.sh "${archive}")"
+          if [ -z "${EXPECTED_IMAGE_ID}" ] || [ "${image_id}" != "${EXPECTED_IMAGE_ID}" ]; then
+            echo "The archive holds ${image_id}, but the build job reported '${EXPECTED_IMAGE_ID}'." >&2
+            exit 1
+          fi
+          scanned_id="$(jq --raw-output '.image_id' reports/scan-context.json)"
+          if [ "${scanned_id}" != "${image_id}" ]; then
+            echo "The SBOM and the scan are about ${scanned_id}, not about ${image_id}." >&2
+            exit 1
+          fi
+          test -s reports/sbom.cdx.json
+          echo "IMAGE_ID=${image_id}" >> "${GITHUB_ENV}"
+      - name: Load the image and check its content
+        run: |
+          archive="dist/${IMAGE}.tar"
+          config_path="$(tar --extract --to-stdout --file "${archive}" manifest.json | jq --raw-output '.[0].Config')"
+          expected="$(tar --extract --to-stdout --file "${archive}" "${config_path}" | jq --compact-output '.rootfs.diff_ids')"
+          docker image load --input "${archive}"
+          loaded="$(docker image inspect --format '{{json .}}' "${IMAGE}:${GITHUB_SHA}" | jq --compact-output '.RootFS.Layers')"
+          if [ "${loaded}" != "${expected}" ]; then
+            echo "${IMAGE}:${GITHUB_SHA} does not hold the content of the built ${IMAGE_ID}." >&2
+            exit 1
+          fi
+          # Registry names are lower case, a repository owner's name may not be.
+          echo "IMAGE_REF=ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE}" >> "${GITHUB_ENV}"
+      - name: Push the image to GitHub Container Registry
+        id: push
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          docker tag "${IMAGE}:${GITHUB_SHA}" "${IMAGE_REF}:${GITHUB_SHA}"
+          docker push "${IMAGE_REF}:${GITHUB_SHA}"
+          digest="$(docker image inspect --format '{{json .RepoDigests}}' "${IMAGE_REF}:${GITHUB_SHA}" \
+            | jq --raw-output --arg ref "${IMAGE_REF}@" '[.[] | select(startswith($ref))][0] | split("@")[1]')"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Could not read the pushed digest: '${digest}'." >&2
+            exit 1
+          fi
+          docker logout ghcr.io
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### ${IMAGE}"
+            echo "- Image: \`${IMAGE_REF}@${digest}\`"
+            echo "- Built image ID: \`${IMAGE_ID}\`"
+            echo "- Source commit: \`${GITHUB_SHA}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+      # Signed statement: this digest was built by this workflow, from this commit.
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_REF }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      # Signed statement: this is the inventory of this digest.
+      - name: Attest the SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE_REF }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: reports/sbom.cdx.json
+          push-to-registry: true

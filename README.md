@@ -360,7 +360,7 @@ If a finding has to be accepted rather than fixed, put an inline `# hadolint ign
 
 ## 5. Continuous integration
 
-The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository and no job uses secrets. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
+The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository, except `publish` ([5.7](#57-publishing-and-attestations), `main` only), and no job uses repository secrets. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
 
 The two badges at the top of this README show the result of the latest run for a push to `main` and to `dev`, with the branch name in the label. GitHub's own badge always shows the workflow name and cannot be labelled, so the badges are rendered by [shields.io](https://shields.io), which reads the status of the same runs. They only count push runs: a pull request run is about the merge of the pull request, not about the branch itself, and GitHub would otherwise also count the run of a pull request from `dev` under `dev`.
 
@@ -391,7 +391,7 @@ gate-tests          ─┘
 
 The first seven jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan and the integration tests only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
-The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>`, `frontend-unit-test-results-<commit>`, and `integration-test-results-<commit>`, which also holds the logs of the database, stub and API containers.
+The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub and API containers.
 
 A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, and that the built API image passed the integration tests from its HTTP API down to PostgreSQL. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
@@ -399,12 +399,16 @@ A green run means that the source passed the static checks, that the unit tests 
 
 The `build` job builds the API and the web image once, with the commit SHA as `APP_VERSION`. For a pull request this commit is the merge of the pull request into its target branch that GitHub creates for the run, so the merged state is what gets checked. `build-info.json` records it together with the head commit of the pull request.
 
-Both images are saved with `docker image save` and uploaded as the `candidate-images-<commit>` artifact for 7 days, together with:
+Both images are saved with `docker image save` and uploaded as the `candidate-images-<commit>-<attempt>` artifact for 7 days, together with:
 
 - `SHA256SUMS`, the SHA-256 of each archive,
 - `build-info.json`, with the commit, the pull request head, the ref, the event, the run, the tags and the image ID of each image.
 
-The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the build recorded. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and the integration tests have to look at exactly these archives. The `integration-tests` job checks the API archive the same way before it loads it. After loading, it checks that the tag holds the content of the archive (the same layers as the archived image configuration), because Docker reports the ID of a loaded image in a format that depends on its image store: the configuration digest in the classic store, the manifest digest in the containerd store. The smoke test then checks that the running container uses exactly that loaded image.
+The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the `build` job reported as a job output. The archive checksum is compared with the output the same way. `SHA256SUMS` and `build-info.json` travel inside the artifact, so they only detect corruption. The job outputs travel through the workflow itself, so an artifact whose archives, checksums and build information were all replaced is still rejected. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and the integration tests have to look at exactly these archives. The `integration-tests` job checks the API archive the same way before it loads it. After loading, it checks that the tag holds the content of the archive (the same layers as the archived image configuration), because Docker reports the ID of a loaded image in a format that depends on its image store: the configuration digest in the classic store, the manifest digest in the containerd store. The smoke test then checks that the running container uses exactly that loaded image.
+
+The artifact names end with the run attempt number, because an artifact name must be unique within a workflow run and a re-run would otherwise fail at the upload.
+
+The base images of both Dockerfiles are pinned by tag and digest (`tag@sha256:...`, the digest of the multi-platform index), so a moved tag cannot change what the build starts from. The runtime images still upgrade the OS packages of the base image, so two builds of the same commit on different days can differ in those packages. The security gate and the image ID of each run show exactly what was built. To update a base image, change the tag and the digest together (`docker buildx imagetools inspect <image>:<tag>` prints the digest), or merge the Dependabot pull request that does it.
 
 The identifiers refer to different things and are not expected to be equal: the commit SHA identifies the source, the tag is a movable name, the image ID is the digest of the image configuration, and the archive checksum covers the bytes of one `.tar` file. The checksum shows that the archive did not change between the jobs of the run; it does not prove who made it.
 
@@ -412,7 +416,7 @@ The identifiers refer to different things and are not expected to be equal: the 
 
 The scanner is [Trivy](https://trivy.dev), pinned to one version in `.github/scripts/install-trivy.sh`. The script only installs the downloaded release if its SHA-256 matches the digest stored in the script. To update Trivy, change the version and the digest in the same commit.
 
-For each image the job produces these files, uploaded as the `security-reports-<image>-<commit>` artifact for 14 days, also when the job fails:
+For each image the job produces these files, uploaded as the `security-reports-<image>-<commit>-<attempt>` artifact for 14 days, also when the job fails:
 
 | File | Content |
 |---|---|
@@ -473,3 +477,21 @@ The scan only covers the current files, not the Git history. If a real secret is
 ### 5.6 Required checks
 
 The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)` and `Integration tests`.
+
+### 5.7 Publishing and attestations
+
+The `publish` job runs only for a push to `main`, and only after the image scan, the security gate and the integration tests have passed. For each image it repeats the checks of [5.2](#52-build-once-scan-the-same-artifact) (the archive checksum and the image ID against the `build` job's outputs, and that the SBOM and the scan are about this image ID), loads the archive, checks that the loaded layers are the archive's layers, and pushes it to GitHub Container Registry as `ghcr.io/<owner>/<repository>/<image>:<commit>`. So what is published is exactly what was built, scanned and tested, not a rebuild.
+
+Two signed statements are then attached to the pushed digest, using the run's OIDC identity, so there is no stored key or secret:
+
+- the **build provenance** (which workflow, which commit and which run made this digest),
+- the **SBOM** (`sbom.cdx.json`, the inventory that the image scan made from the same archive).
+
+`publish` is the only job with more than read access (`packages: write`, `id-token: write`, `attestations: write`), the others keep `contents: read`. A tag can be moved, so use the digest. To check a published image (needs the GitHub CLI):
+
+```bash
+gh attestation verify oci://ghcr.io/<owner>/<repository>/pocketadvisor-api@sha256:<digest> --owner <owner>
+gh attestation verify oci://ghcr.io/<owner>/<repository>/pocketadvisor-api@sha256:<digest> --owner <owner> --predicate-type https://cyclonedx.org/bom
+```
+
+The attestation shows where the digest came from. It does not show that the image is free of vulnerabilities: that is what the security gate decided for this digest's content.
