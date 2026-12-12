@@ -399,14 +399,14 @@ A green run means that the source passed the static checks, that the unit tests 
 
 The `build` job builds the API and the web image once, with the commit SHA as `APP_VERSION`. For a pull request this commit is the merge of the pull request into its target branch that GitHub creates for the run, so the merged state is what gets checked. `build-info.json` records it together with the head commit of the pull request.
 
-Both images are saved with `docker image save` and uploaded as the `candidate-images-<commit>-<attempt>` artifact for 7 days, together with:
+Both images are saved with `docker image save` and uploaded as the `candidate-images-<commit>` artifact for 7 days, together with:
 
 - `SHA256SUMS`, the SHA-256 of each archive,
 - `build-info.json`, with the commit, the pull request head, the ref, the event, the run, the tags and the image ID of each image.
 
 The `image-scan` job downloads this artifact instead of building again. It checks the archives against `SHA256SUMS`, reads the image ID from the archive itself (`.github/scripts/image-config-digest.sh`, which also hashes the image configuration again), and stops if it differs from the ID that the `build` job reported as a job output. The archive checksum is compared with the output the same way. `SHA256SUMS` and `build-info.json` travel inside the artifact, so they only detect corruption. The job outputs travel through the workflow itself, so an artifact whose archives, checksums and build information were all replaced is still rejected. The security gate then checks that the report is about that same image ID. A rebuild could produce a different image, so the scan and the integration tests have to look at exactly these archives. The `integration-tests` job checks the API archive the same way before it loads it. After loading, it checks that the tag holds the content of the archive (the same layers as the archived image configuration), because Docker reports the ID of a loaded image in a format that depends on its image store: the configuration digest in the classic store, the manifest digest in the containerd store. The smoke test then checks that the running container uses exactly that loaded image.
 
-The artifact names end with the run attempt number, because an artifact name must be unique within a workflow run and a re-run would otherwise fail at the upload.
+An artifact name must be unique within a workflow run, and the artifacts of every attempt belong to the same run. The artifacts that later jobs download (`candidate-images-<commit>` and `security-reports-<image>-<commit>`) therefore have no attempt number in their names, and their uploads use `overwrite: true`: with "Re-run failed jobs" a re-run job still finds the artifact of the attempt in which its predecessor succeeded, and a re-run of the producing job replaces the older artifact. The checks against the `build` job outputs still decide which archive is accepted, because a re-run of `build` also re-runs every job after it. The test results are only read by people, so their names keep the attempt number, and the results of each attempt are kept.
 
 The base images of both Dockerfiles are pinned by tag and digest (`tag@sha256:...`, the digest of the multi-platform index), so a moved tag cannot change what the build starts from. The runtime images still upgrade the OS packages of the base image, so two builds of the same commit on different days can differ in those packages. The security gate and the image ID of each run show exactly what was built. To update a base image, change the tag and the digest together (`docker buildx imagetools inspect <image>:<tag>` prints the digest), or merge the Dependabot pull request that does it.
 
@@ -416,7 +416,7 @@ The identifiers refer to different things and are not expected to be equal: the 
 
 The scanner is [Trivy](https://trivy.dev), pinned to one version in `.github/scripts/install-trivy.sh`. The script only installs the downloaded release if its SHA-256 matches the digest stored in the script. To update Trivy, change the version and the digest in the same commit.
 
-For each image the job produces these files, uploaded as the `security-reports-<image>-<commit>-<attempt>` artifact for 14 days, also when the job fails:
+For each image the job produces these files, uploaded as the `security-reports-<image>-<commit>` artifact for 14 days, also when the job fails:
 
 | File | Content |
 |---|---|
