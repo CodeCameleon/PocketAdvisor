@@ -40,8 +40,10 @@ ARG APP_VERSION=development
 LABEL org.opencontainers.image.title="PocketAdvisor API" \
       org.opencontainers.image.version=$APP_VERSION \
       org.opencontainers.image.source="https://github.com/CodeCameleon/PocketAdvisor"
+# 8080 serves the API and the health checks, 9464 only the Prometheus metrics (Telemetry:MetricsPort),
+# so the metrics can stay inside the container network while the API port is published.
 ENV APP_VERSION=$APP_VERSION \
-    ASPNETCORE_HTTP_PORTS=8080
+    ASPNETCORE_HTTP_PORTS="8080;9464"
 
 # Upgrade every package of the base image to its newest release in the Ubuntu
 # repository, the same way the frontend image runs apk upgrade. This picks up fixes
@@ -56,6 +58,6 @@ WORKDIR /app
 COPY --from=build /app/publish .
 
 USER $APP_UID
-EXPOSE 8080
+EXPOSE 8080 9464
 
 ENTRYPOINT ["dotnet", "PocketAdvisor.WebApplication.dll"]

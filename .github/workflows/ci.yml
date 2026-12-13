@@ -1,10 +1,11 @@
 name: ci
 
 # The pipeline: static checks, the backend and frontend unit tests, Dockerfile lint, Helm chart
-# checks, a single build of the images, and then, on exactly those images, the security scan, the
-# integration tests, which start the API image with its database and test it over HTTP, a
-# deployment into a Kind cluster with the Helm chart, and the same deployment reconciled by
-# Argo CD from this commit (see README sections 5, 6 and 7).
+# checks, observability configuration checks, a single build of the images, and then,
+# on exactly those images, the security scan, the integration tests, which start the
+# API image with its database and test it over HTTP, a deployment into a Kind cluster
+# with the Helm chart, and the same deployment reconciled by Argo CD from this
+# commit (see README sections 5, 6 and 7).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
@@ -269,13 +270,59 @@ jobs:
       - name: Test the gate with synthetic reports
         run: python -m unittest discover --start-directory .github/scripts --pattern 'test_*.py' --verbose
 
+  observability-config:
+    name: Observability config checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tools run from the same images, at the same versions, as the stack in docker-compose.yml
+      # (README section 8.4), so the configuration is checked by the version that will read it.
+      - name: Read the image versions from docker-compose.yml
+        run: |
+          for service in prometheus loki alloy; do
+            image="$(yq ".services.${service}.image" docker-compose.yml)"
+            [ -n "${image}" ] && [ "${image}" != "null" ] || { echo "docker-compose.yml has no ${service} image." >&2; exit 1; }
+            echo "${service^^}_IMAGE=${image}" >> "${GITHUB_ENV}"
+          done
+      # The configuration and the rule files, with the paths they have in the container.
+      - name: Check the Prometheus configuration and rules
+        run: >-
+          docker run --rm --entrypoint promtool
+          --volume "${PWD}/deploy/observability/prometheus:/etc/prometheus:ro"
+          "${PROMETHEUS_IMAGE}" check config /etc/prometheus/prometheus.yml
+      # The SLI recording rules and the alerts against synthetic series: a missing 5xx series, no
+      # traffic, a counter reset, too little traffic to page, each burn rate, a stale worker, a failing
+      # scrape. A PromQL expression that only looks right fails here.
+      - name: Test the rules with synthetic series
+        run: >-
+          docker run --rm --entrypoint promtool
+          --volume "${PWD}/deploy/observability/prometheus:/etc/prometheus:ro"
+          "${PROMETHEUS_IMAGE}" test rules /etc/prometheus/tests/pocketadvisor.test.yml
+      - name: Check the Loki configuration
+        run: >-
+          docker run --rm
+          --volume "${PWD}/deploy/observability/loki/loki.yml:/etc/loki/loki.yml:ro"
+          "${LOKI_IMAGE}" -config.file=/etc/loki/loki.yml -verify-config
+      - name: Check the Alloy configuration
+        run: >-
+          docker run --rm
+          --volume "${PWD}/deploy/observability/alloy/config.alloy:/etc/alloy/config.alloy:ro"
+          "${ALLOY_IMAGE}" fmt /etc/alloy/config.alloy > /dev/null
+      # The dashboards are valid JSON, use only the provisioned data sources, and every recording rule
+      # they query exists. Every runbook link of an alert points to a section of the documentation.
+      - name: Check the dashboards against the rules and the runbooks
+        run: python3 .github/scripts/check_observability.py
+
   # ---------------------------------------------------------------------------
   # Stage 2: build each image once. Every later job uses these exact archives.
   # ---------------------------------------------------------------------------
 
   build:
     name: Build images
-    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests]
+    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests, observability-config]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The expected identity of each archive travels as job outputs, not inside the artifact.
@@ -475,8 +522,10 @@ jobs:
       EXPECTED_SHA256: ${{ needs.build.outputs.api_sha256 }}
       # docker-compose.yml tags the API image with APP_VERSION, so this selects the loaded archive.
       APP_VERSION: ${{ github.sha }}
-      # Every docker compose command of the job uses the repository's file and the test override.
+      # Every docker compose command of the job uses the repository's file and the test override,
+      # with the observability stack, which collects the metrics and the logs of the test run.
       COMPOSE_FILE: docker-compose.yml:.github/integration-tests/compose.yml
+      COMPOSE_PROFILES: observability
       # One Compose project per run attempt, so the clean-up only touches what this job started.
       COMPOSE_PROJECT_NAME: pocketadvisor-tests-${{ github.run_id }}-${{ github.run_attempt }}
       # The throwaway database of this job. Only this job's containers use these values.
@@ -485,6 +534,7 @@ jobs:
       POSTGRES_PASSWORD: ci-only-throwaway
       POSTGRES_PORT: '5432'
       API_PORT: '5078'
+      API_METRICS_PORT: '9464'
       RESEND_STUB_PORT: '8025'
       # The configuration of a deployment: no Swagger, no seed data, no exception details.
       ASPNETCORE_ENVIRONMENT: Production
@@ -494,6 +544,7 @@ jobs:
       POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS: '10'
       # Where the tests, running on the runner host, reach the published ports of the containers.
       POCKETADVISOR_TEST_API_URL: http://127.0.0.1:5078/
+      POCKETADVISOR_TEST_METRICS_URL: http://127.0.0.1:9464/
       POCKETADVISOR_TEST_EMAIL_STUB_URL: http://127.0.0.1:8025/
       POCKETADVISOR_TEST_DB_HOST: 127.0.0.1
       POCKETADVISOR_TEST_DB_PORT: '5432'
@@ -564,13 +615,16 @@ jobs:
           chmod 0644 "${store_dir}/secrets.bin" "${store_dir}/secrets.key"
           echo "POCKETADVISOR_TEST_SECURE_STORE=${store_dir}/secrets.bin" >> "${GITHUB_ENV}"
           echo "POCKETADVISOR_TEST_SECURE_KEY=${store_dir}/secrets.key" >> "${GITHUB_ENV}"
-      # The database and stub images are pulled explicitly, then --pull never and --no-build
-      # make sure the API runs the loaded image and nothing is built or downloaded in its place.
-      # --wait returns once the database, the stubs and the API report healthy (the readiness check).
-      - name: Start the database, the stubs and the API
+      # The database, stub and observability images are pulled explicitly, then --pull never and
+      # --no-build make sure the API runs the loaded image and nothing is built or downloaded in its
+      # place. --wait returns once the database, the stubs, the API (its readiness check), Prometheus
+      # and Grafana report healthy. The observability stack runs during the tests, so it collects
+      # their metrics and logs, which the step after the tests checks.
+      - name: Start the database, the stubs, the API and the observability stack
         run: |
-          docker compose pull db resend-stub exchange-rate-stub
-          docker compose up --detach --no-build --pull never --wait --wait-timeout 180 api
+          docker compose pull db resend-stub exchange-rate-stub prometheus loki alloy grafana
+          docker compose up --detach --no-build --pull never --wait --wait-timeout 180 \
+            api prometheus loki alloy grafana
       # The smoke test: a quick check that the delivered image is the one that runs and that it
       # answers from outside its container. If it fails, the full suite is not started.
       - name: Smoke test
@@ -596,6 +650,55 @@ jobs:
           --logger "trx;LogFileName=integration-tests.trx"
           --results-directory TestResults
           -- RunConfiguration.TreatNoTestsAsError=true
+      # The data path of section 8 on the image under test: Prometheus scrapes the API and its SLI
+      # rules have values, Loki has the structured request log of the API, and Grafana provisioned
+      # the dashboards. Each check waits a while, because a scrape, a rule evaluation and a log
+      # shipment take a few seconds each.
+      - name: Check the telemetry of the test run
+        run: |
+          wait_until() {
+            local description="$1"; shift
+            for _ in $(seq 1 40); do
+              if "$@" > /dev/null 2>&1; then echo "OK: ${description}"; return 0; fi
+              sleep 3
+            done
+            echo "Timed out: ${description}" >&2
+            return 1
+          }
+          prometheus_has() {
+            curl --fail --silent --max-time 10 --get http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$1" \
+              | jq --exit-status '.data.result | length > 0'
+          }
+          loki_has() {
+            curl --fail --silent --max-time 10 --get http://127.0.0.1:3100/loki/api/v1/query_range \
+              --data-urlencode "query=$1" --data-urlencode "since=1h" --data-urlencode "limit=5" \
+              | jq --exit-status '.data.result | length > 0'
+          }
+
+          # Eligible traffic right before the checks, so the 5-minute SLIs have a value.
+          for _ in $(seq 1 20); do
+            curl --silent --output /dev/null --max-time 10 "${POCKETADVISOR_TEST_API_URL}api/accounts"
+          done
+
+          wait_until "Prometheus scrapes the API" prometheus_has 'up{job="pocketadvisor-api"} == 1'
+          wait_until "the traffic SLI has a value" prometheus_has 'pocketadvisor:http_requests:rate5m > 0'
+          wait_until "the availability SLI has a value" prometheus_has 'pocketadvisor:sli_availability_errors:ratio_rate5m'
+          wait_until "the latency SLI has a value" prometheus_has 'pocketadvisor:sli_latency_slow:ratio_rate5m'
+          wait_until "the exchange rate freshness has a value" prometheus_has 'pocketadvisor:exchange_rates:age_seconds'
+
+          unhealthy="$(curl --fail --silent --max-time 10 http://127.0.0.1:9090/api/v1/rules \
+            | jq '[.data.groups[].rules[] | select(.health != "ok") | {name, lastError}]')"
+          [ "${unhealthy}" = "[]" ] || { echo "Rules that failed to evaluate: ${unhealthy}" >&2; exit 1; }
+          echo "OK: every rule evaluates"
+
+          wait_until "Loki has the request log of the API" loki_has \
+            '{service="api", level="Information"} | json | Category="PocketAdvisor.WebApplication.Middlewares.RequestLoggingMiddleware"'
+
+          dashboards="$(curl --fail --silent --max-time 10 'http://127.0.0.1:3000/api/search?type=dash-db' | jq --compact-output '[.[].uid] | sort')"
+          [ "${dashboards}" = '["pocketadvisor-overview","pocketadvisor-slo"]' ] \
+            || { echo "Grafana provisioned ${dashboards}." >&2; exit 1; }
+          echo "OK: Grafana provisioned ${dashboards}"
+
       # The container logs are what explains a failed test, so they are kept with the results.
       # Saving them does not change the result of the tests.
       - name: Save the container logs

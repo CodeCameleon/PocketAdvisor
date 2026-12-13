@@ -13,6 +13,7 @@
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Kubernetes: Kind + Helm](https://img.shields.io/badge/Kubernetes-Kind%20%2B%20Helm-326CE5?logo=kubernetes&logoColor=white)
 ![GitOps: Argo CD](https://img.shields.io/badge/GitOps-Argo%20CD-EF7B4D?logo=argo&logoColor=white)
+![Observability: Prometheus + Grafana + Loki](https://img.shields.io/badge/observability-Prometheus%20%2B%20Grafana%20%2B%20Loki-E6522C?logo=prometheus&logoColor=white)
 
 ![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
 ![Dockerfile lint: hadolint](https://img.shields.io/badge/Dockerfile%20lint-hadolint-2496ED?logo=docker&logoColor=white)
@@ -116,6 +117,8 @@ Once started, a background worker fetches the daily euro reference rates of the 
 
 Swagger UI is available at `http://localhost:5078/swagger`.
 
+The metrics of the API are served in the Prometheus format on a port of their own, `http://localhost:9464/metrics`, and the API port does not serve them. The logs are written to the console as one JSON object per line. Both are explained in [8](#8-observability).
+
 ### 2.5 Run the backend in Docker (alternative to 2.4)
 
 The backend can also run as a container next to the database. The image is built from `Backend/Dockerfile` and contains no secrets: `secrets.bin` and `secrets.key` (see [2.2](#22-obtain-the-key-file-existing-store) / [2.3](#23-create-your-own-store-independent-setup-only)) are mounted into the container at runtime as Compose secrets, so the key file has to be in place before the first start.
@@ -135,6 +138,7 @@ The following variables in `.env` affect the backend container (all optional):
 | Variable | Default | Purpose |
 |---|---|---|
 | `APP_VERSION` | `development` | Image tag (`pocketadvisor-api:<version>`, `pocketadvisor-web:<version>`) and the version recorded in the images |
+| `API_METRICS_PORT` | `9464` | Host port of the metrics port of the API (`/metrics` only), published on `127.0.0.1` only. Prometheus reaches the API inside the Compose network instead ([8](#8-observability)). |
 | `API_PORT` | `5078` | Host port of the API, published on `127.0.0.1` only (the container listens on `8080`). The frontend container gets the matching API URL automatically. For the development server, update `Frontend/src/runtime-config/config.js` as well. |
 | `ASPNETCORE_ENVIRONMENT` | `Production` | `.env.example` sets `Development` for local work, which enables Swagger, the data seeding (with the publicly known seed credentials) and detailed error messages. Never use it for a deployment. |
 
@@ -199,10 +203,10 @@ The tests use the database directly only where the API offers no way: to make a 
 
 | Folder | What it contains |
 |---|---|
-| `Api` | One fixture per area: `ApplicationTests` (health, Swagger hidden, every migration applied, no model change without a migration, no seed data, the exchange rates stored by the background worker), `UserTests` (registration, email verification, password reset), `SessionTests` (login, the JWT, forged and altered tokens, the refresh token cookie, rotation and logout), `RateLimitingTests`, `AccountTests`, `CategoryTests` (including the merge of personal categories into a new global one), `ItemTests` and `TransactionTests`. Every area also checks that a user cannot see or change the data of another user. |
+| `Api` | One fixture per area: `ApplicationTests` (health, Swagger hidden, every migration applied, no model change without a migration, no seed data, the exchange rates stored by the background worker), `MetricsTests` (the requests counted by route template and status code with no identifier in a label, the metrics of the worker, `/metrics` only on the metrics port and nothing else there), `UserTests` (registration, email verification, password reset), `SessionTests` (login, the JWT, forged and altered tokens, the refresh token cookie, rotation and logout), `RateLimitingTests`, `AccountTests`, `CategoryTests` (including the merge of personal categories into a new global one), `ItemTests` and `TransactionTests`. Every area also checks that a user cannot see or change the data of another user. |
 | `Infrastructure` | The settings, the routes, the HTTP assertions, the client of the email stub, the exchange rates of the exchange rate stub with the wait for the worker to store them, the database access and the shared test steps. |
 
-**Running them locally.** Stop the stack of [2.5](#25-run-the-backend-in-docker-alternative-to-24) first, because the test stack uses the same host ports, or set `POSTGRES_PORT`, `API_PORT` and `RESEND_STUB_PORT` (and the matching `POCKETADVISOR_TEST_*` URLs and port) to free ones. The separate project name keeps the test database apart from your development data. Run the commands from the root of the repository. The variables only last for the current terminal session, so set them again in a new one.
+**Running them locally.** Stop the stack of [2.5](#25-run-the-backend-in-docker-alternative-to-24) first, because the test stack uses the same host ports, or set `POSTGRES_PORT`, `API_PORT`, `API_METRICS_PORT` and `RESEND_STUB_PORT` (and the matching `POCKETADVISOR_TEST_*` URLs and port) to free ones. The separate project name keeps the test database apart from your development data. Run the commands from the root of the repository. The variables only last for the current terminal session, so set them again in a new one.
 
 Bash (Linux, macOS, WSL):
 
@@ -253,7 +257,7 @@ docker compose down -v
 
 The commands are written for PowerShell 7 (`pwsh`), not for the older Windows PowerShell 5.1. After the run, `Remove-Item Env:COMPOSE_FILE, Env:COMPOSE_PROJECT_NAME` (or `unset COMPOSE_FILE COMPOSE_PROJECT_NAME` in Bash) makes `docker compose` use only `docker-compose.yml` again in the same session.
 
-`.test-secrets/` holds only throwaway values and is ignored by Git. The API, the stub and the database are reached at their defaults `http://127.0.0.1:5078/`, `http://127.0.0.1:8025/` and `127.0.0.1:5432`; `POCKETADVISOR_TEST_API_URL`, `POCKETADVISOR_TEST_EMAIL_STUB_URL`, `POCKETADVISOR_TEST_DB_HOST`, `POCKETADVISOR_TEST_DB_PORT` and `POCKETADVISOR_TEST_DB_NAME` override them. If a required variable is missing or the stack is not running, the tests fail with the reason; none is skipped, because a skipped test has not checked anything.
+`.test-secrets/` holds only throwaway values and is ignored by Git. The API, its metrics port, the stub and the database are reached at their defaults `http://127.0.0.1:5078/`, `http://127.0.0.1:9464/`, `http://127.0.0.1:8025/` and `127.0.0.1:5432`; `POCKETADVISOR_TEST_API_URL`, `POCKETADVISOR_TEST_METRICS_URL`, `POCKETADVISOR_TEST_EMAIL_STUB_URL`, `POCKETADVISOR_TEST_DB_HOST`, `POCKETADVISOR_TEST_DB_PORT` and `POCKETADVISOR_TEST_DB_NAME` override them. If a required variable is missing or the stack is not running, the tests fail with the reason; none is skipped, because a skipped test has not checked anything.
 
 ---
 
@@ -380,7 +384,8 @@ frontend-unit-tests ─┤           ├─ integration-tests (load ─ start �
 dockerfile-lint     ─┼─ build ───┤
 secret-scan         ─┤           ├─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
 chart-lint          ─┤           │
-gate-tests          ─┘           └─ argocd (Argo CD syncs dev + staging from this commit ─ smoke test ─ self-heal)
+gate-tests          ─┤           └─ argocd (Argo CD syncs dev + staging from this commit ─ smoke test ─ self-heal)
+observability-config─┘
 ```
 
 | Job | What it checks | Local equivalent |
@@ -392,16 +397,17 @@ gate-tests          ─┘           └─ argocd (Argo CD syncs dev + staging 
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
 | `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
 | `chart-lint` | The Helm chart with the values of every environment: `helm lint` (including `values.schema.json`), the rendered manifests strictly against the Kubernetes 1.37 API schemas (kubeconform), negative controls that the schema must reject, and a Trivy misconfiguration scan of the chart. | [6.6](#66-checks) |
-| `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
+| `gate-tests` | The security gate and the observability consistency check themselves, with synthetic inputs ([5.3](#53-image-scan-and-security-gate), [8.4](#84-checks)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
+| `observability-config` | The Prometheus configuration, the SLI recording rules and alerts against synthetic series (`promtool test rules`), the Loki and Alloy configuration, all with the images of `docker-compose.yml`, and that the dashboards only query existing recording rules and link to existing runbooks. | [8.4](#84-checks) |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
 | `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. | [6](#6-kubernetes-kind-and-helm) |
 | `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release with `deploy/scripts/install-argocd.sh`, and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
-| `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
+| `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy, together with the observability stack of section 8. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. Afterwards it checks the telemetry of the run: Prometheus scrapes the API and every rule evaluates, the SLIs have values, Loki has the request log, and Grafana provisioned the dashboards. | [2.8](#28-integration-tests), [8](#8-observability) |
 
-The first eight jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first nine jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
-The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub and API containers.
+The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub, API and observability containers.
 
 A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, that both images can be deployed with the Helm chart, upgraded and rolled back, and that Argo CD can reconcile both environments from the commit and keeps them in that state. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
@@ -757,3 +763,81 @@ kubectl --context kind-pocketadvisor -n argocd delete application pocketadvisor-
 kubectl --context kind-pocketadvisor delete namespace pocketadvisor-dev     # deletes the data and the Secrets
 kubectl --context kind-pocketadvisor delete namespace argocd                # removes Argo CD (the CRDs stay)
 ```
+
+## 8. Observability
+
+The API measures itself, and a local stack collects and shows what it measures: [Prometheus](https://prometheus.io) scrapes the metrics and evaluates the SLIs and the alerts, [Grafana Alloy](https://grafana.com/docs/alloy/) ships the container logs to [Loki](https://grafana.com/docs/loki/), and [Grafana](https://grafana.com/docs/grafana/) shows both on provisioned dashboards. What each signal means, the measurement contract of the SLIs, the SLOs with their error budget policy, and a runbook for every alert are in [Documentation/OBSERVABILITY.md](Documentation/OBSERVABILITY.md).
+
+| Path | Content |
+|---|---|
+| `Backend/PocketAdvisor.WebApplication/Extensions/TelemetryExtensions.cs` | The OpenTelemetry metrics and the Prometheus endpoint on the metrics port. |
+| `Backend/PocketAdvisor.WebApplication/Telemetry/` | The application's own metrics (the exchange rate worker). |
+| `Backend/PocketAdvisor.WebApplication/Middlewares/RequestLoggingMiddleware.cs` | One structured log event per request, with the route template and the trace ID. |
+| `deploy/observability/prometheus/` | The scrape configuration, the SLI recording rules and alerts (`rules/`), and their tests (`tests/`). |
+| `deploy/observability/loki/`, `alloy/` | The log storage and the log collector. |
+| `deploy/observability/grafana/` | The data sources and the two dashboards, provisioned read-only. |
+
+### 8.1 Signals of the API
+
+- **Metrics.** The API exports the request metrics of ASP.NET Core (rate, status code and duration by route template), the connections of Kestrel, the decisions of the rate limiter, its calls to the Frankfurter and Resend APIs, the CPU, memory, garbage collection and thread pool of the .NET runtime, and the outcome and the time of the last success of the exchange rate worker. They are served only on the metrics port `9464` (`Telemetry:MetricsPort`), at `/metrics`: the API port answers `/metrics` with 404, and the metrics port answers everything else with 404. The port is decided by the local port of the connection, not by the `Host` header, which a client could fake. Compose publishes it on `127.0.0.1` only, and in Kubernetes no Service exposes it.
+- **Logs.** One JSON object per line on the console (`Logging:Console` in `appsettings.json`), with the logging scopes, so every event of a request carries its W3C trace ID. Every finished request is one event with its method, route template, status code, duration and trace ID; the requested path, its identifiers and the query string are never logged. The `traceId` of an error response contains the same trace ID, so a reported error leads to its log events.
+
+The local backend of [2.4](#24-run-the-backend) serves the metrics too:
+
+```bash
+curl -s http://localhost:9464/metrics | grep '^http_server_request_duration_seconds_count'
+```
+
+### 8.2 Start the stack
+
+The stack is the `observability` profile of `docker-compose.yml`, so it only starts when asked for, next to the containers of [2.5](#25-run-the-backend-in-docker-alternative-to-24) and [3.3](#33-run-the-frontend-in-docker-alternative-to-32):
+
+```bash
+docker compose --profile observability up -d --build --wait
+```
+
+| Address | What |
+|---|---|
+| `http://localhost:3000` | Grafana. It opens on the *PocketAdvisor - Service overview* dashboard; *PocketAdvisor - SLOs and error budgets* is linked from it. There is no login: anonymous users are Editors, so they can use Explore, but the data sources and the dashboards are provisioned from Git and cannot be saved from the UI, and nothing is kept between restarts. |
+| `http://localhost:9090` | Prometheus: *Targets* shows the scrape of the API, *Alerts* the alerts, *Query* any PromQL. |
+| `http://localhost:3100` | The Loki API (Grafana queries it). |
+
+The ports can be changed with `GRAFANA_PORT`, `PROMETHEUS_PORT` and `LOKI_PORT` in `.env`, and all of them are published on `127.0.0.1` only. Prometheus keeps 35 days of data in the `prometheus_data` volume, because the SLOs are measured over 30 days; Loki keeps 7 days of logs in `loki_data`. `docker compose --profile observability down` stops the stack and keeps the data, `down -v` deletes it with the database data.
+
+Alloy reads the logs of the `api`, `web` and `db` containers of this Compose project through the Docker socket. The socket is mounted read-only, but that only protects the file: whoever can use the Docker API controls the host, so the collector is meant for a developer machine or a CI runner.
+
+### 8.3 Find something in the logs
+
+In Grafana, *Explore* with the *Loki* data source:
+
+```logql
+{service="api", level=~"Warning|Error"}                                    # warnings and errors of the API
+{service="api"} | json | Category="PocketAdvisor.WebApplication.Middlewares.RequestLoggingMiddleware" | State_StatusCode >= 500
+{service="api"} | trace_id="4bf92f3577b34da6a3ce929d0e0e4736"              # every event of one request
+```
+
+The trace ID of the last query is the middle part of the `traceId` of an error response (`00-<trace ID>-<span ID>-00`).
+
+### 8.4 Checks
+
+The same checks as the `observability-config` CI job, with the images of `docker-compose.yml` (Bash; in PowerShell use `${PWD}` the same way):
+
+```bash
+docker run --rm --entrypoint promtool -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+  prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+docker run --rm --entrypoint promtool -v "$PWD/deploy/observability/prometheus:/etc/prometheus:ro" \
+  prom/prometheus:v3.17.0 test rules /etc/prometheus/tests/pocketadvisor.test.yml
+docker run --rm -v "$PWD/deploy/observability/loki/loki.yml:/etc/loki/loki.yml:ro" \
+  grafana/loki:3.7.11 -config.file=/etc/loki/loki.yml -verify-config
+docker run --rm -v "$PWD/deploy/observability/alloy/config.alloy:/etc/alloy/config.alloy:ro" \
+  grafana/alloy:v1.22.1 fmt /etc/alloy/config.alloy
+python3 .github/scripts/check_observability.py
+```
+
+`promtool test rules` runs the recording rules and the alerts on synthetic series: healthy traffic, 5xx errors, slow requests, a restart of the API (a counter reset), no traffic at all, too little traffic to page, a stale and a never-updated worker, a failing scrape and a missing target. A change of a rule needs a case there. `check_observability.py` fails if a dashboard queries a recording rule that does not exist, uses a data source that is not provisioned, or links to a runbook section that `Documentation/OBSERVABILITY.md` does not have.
+
+The `integration-tests` CI job ([5.1](#51-jobs)) runs the stack next to the image under test and checks the whole data path after the tests: Prometheus scrapes the API and every rule evaluates without an error, the traffic, availability, latency and freshness SLIs have values, Loki has the request log of the API, and Grafana provisioned both dashboards.
+
+### 8.5 Limits
+
+The stack runs with Docker Compose on the developer machine. The Kubernetes environments of [6](#6-kubernetes-kind-and-helm) declare the metrics port of the API pod (`metrics`, 9464), but no Prometheus runs in the Kind cluster, so they are not observed yet. There is no Alertmanager: the alerts are visible in Prometheus and on the SLO dashboard, but they are not delivered anywhere. Both are listed with the other limits in [Documentation/OBSERVABILITY.md](Documentation/OBSERVABILITY.md).

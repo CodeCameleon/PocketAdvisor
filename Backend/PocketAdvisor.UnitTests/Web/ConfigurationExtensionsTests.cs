@@ -56,4 +56,34 @@ public sealed class ConfigurationExtensionsTests
             Throws.InvalidOperationException.With.Message.Contains("Resend:ApiUrl")
         );
     }
+
+    [Test]
+    public void TheMetricsPortIsReadFromTheTelemetrySection()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Telemetry:MetricsPort"] = "9464" })
+            .Build();
+
+        Assert.That(configuration.GetTelemetryMetricsPort(), Is.EqualTo(9464));
+    }
+
+    [TestCase(null)]
+    [TestCase("0")]
+    [TestCase("-1")]
+    public void AMissingOrInvalidMetricsPortIsRejected(string? metricsPort)
+    {
+        Dictionary<string, string?> values = [];
+
+        if (metricsPort is not null)
+        {
+            values["Telemetry:MetricsPort"] = metricsPort;
+        }
+
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        Assert.That(
+            configuration.GetTelemetryMetricsPort,
+            Throws.InvalidOperationException.With.Message.Contains("Telemetry:MetricsPort")
+        );
+    }
 }

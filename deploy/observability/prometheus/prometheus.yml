@@ -1,0 +1,28 @@
+# The Prometheus configuration of the local observability stack (docker-compose.yml, profile
+# "observability"). The paths are the ones inside the container: this folder is mounted read-only
+# at /etc/prometheus. Check it with `promtool check config` (README section 8.4).
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
+scrape_configs:
+  # The API publishes its metrics on the metrics port (Telemetry:MetricsPort), which is only
+  # reachable inside the Compose network. "api" is the name of the service in docker-compose.yml.
+  # up{job="pocketadvisor-api"} = 1 only proves that the last scrape worked, not that the API serves
+  # its users: that is what the SLIs of rules/pocketadvisor.rules.yml measure.
+  - job_name: pocketadvisor-api
+    metrics_path: /metrics
+    # The OpenTelemetry exporter answers in the classic text format if OpenMetrics is not negotiated.
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ["api:9464"]
+
+  # Prometheus itself, so a broken rule evaluation or a full disk is visible too.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

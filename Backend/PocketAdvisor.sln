@@ -48,6 +48,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\security_gate.py = ..\.github\scripts\security_gate.py
 		..\.github\scripts\test_security_gate.py = ..\.github\scripts\test_security_gate.py
 		..\.github\scripts\load-candidate-images.sh = ..\.github\scripts\load-candidate-images.sh
+		..\.github\scripts\check_observability.py = ..\.github\scripts\check_observability.py
+		..\.github\scripts\test_check_observability.py = ..\.github\scripts\test_check_observability.py
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"
@@ -139,6 +141,53 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Bootstrap", "Bootstrap", "{
 		..\deploy\argocd\bootstrap\root-app.yaml = ..\deploy\argocd\bootstrap\root-app.yaml
 	EndProjectSection
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Observability", "Observability", "{007DFA44-3C67-4368-B0C7-CD5F2CB6B433}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Alloy", "Alloy", "{A5C02A3D-8371-4C43-AE9B-5A7EFB15592E}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\alloy\config.alloy = ..\deploy\observability\alloy\config.alloy
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Grafana", "Grafana", "{30B856E1-C592-4A2F-A6EA-2D13AA30A59C}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Loki", "Loki", "{F2BD224C-6EBB-4AF5-9FF6-F4F2F165000F}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\loki\loki.yml = ..\deploy\observability\loki\loki.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Prometheus", "Prometheus", "{5E4D931D-E862-46CF-9DDC-A52E4BA6C130}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\prometheus\prometheus.yml = ..\deploy\observability\prometheus\prometheus.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Dashboards", "Dashboards", "{CEDDC27C-A59B-480C-8F4E-F987457B05DF}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\grafana\dashboards\pocketadvisor-overview.json = ..\deploy\observability\grafana\dashboards\pocketadvisor-overview.json
+		..\deploy\observability\grafana\dashboards\pocketadvisor-slo.json = ..\deploy\observability\grafana\dashboards\pocketadvisor-slo.json
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Provisioning", "Provisioning", "{33271942-9FF5-48D2-8448-BB41428147A4}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Dashboards", "Dashboards", "{F2DFC71F-96B3-409A-8043-3D3692AAABE0}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\grafana\provisioning\dashboards\dashboards.yml = ..\deploy\observability\grafana\provisioning\dashboards\dashboards.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Datasources", "Datasources", "{450FE7D0-EB4D-4C8C-BAB2-105FF0E4A638}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\grafana\provisioning\datasources\datasources.yml = ..\deploy\observability\grafana\provisioning\datasources\datasources.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Rules", "Rules", "{E7714CE7-F40A-42F8-B70E-2E926C60A8DD}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\prometheus\rules\pocketadvisor.rules.yml = ..\deploy\observability\prometheus\rules\pocketadvisor.rules.yml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{92D709A0-2983-45A6-A718-CD638E064A41}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\observability\prometheus\tests\pocketadvisor.test.yml = ..\deploy\observability\prometheus\tests\pocketadvisor.test.yml
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -203,5 +252,16 @@ Global
 		{4E987893-FCE8-4469-8C0E-0D23ACED5A95} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
 		{9BFE2E36-64F8-4497-9259-429564B909EC} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
 		{26C9EE67-5AE4-44BA-8755-C8F4977E04DE} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
+		{007DFA44-3C67-4368-B0C7-CD5F2CB6B433} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{A5C02A3D-8371-4C43-AE9B-5A7EFB15592E} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}
+		{30B856E1-C592-4A2F-A6EA-2D13AA30A59C} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}
+		{F2BD224C-6EBB-4AF5-9FF6-F4F2F165000F} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}
+		{5E4D931D-E862-46CF-9DDC-A52E4BA6C130} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}
+		{CEDDC27C-A59B-480C-8F4E-F987457B05DF} = {30B856E1-C592-4A2F-A6EA-2D13AA30A59C}
+		{33271942-9FF5-48D2-8448-BB41428147A4} = {30B856E1-C592-4A2F-A6EA-2D13AA30A59C}
+		{F2DFC71F-96B3-409A-8043-3D3692AAABE0} = {33271942-9FF5-48D2-8448-BB41428147A4}
+		{450FE7D0-EB4D-4C8C-BAB2-105FF0E4A638} = {33271942-9FF5-48D2-8448-BB41428147A4}
+		{E7714CE7-F40A-42F8-B70E-2E926C60A8DD} = {5E4D931D-E862-46CF-9DDC-A52E4BA6C130}
+		{92D709A0-2983-45A6-A718-CD638E064A41} = {5E4D931D-E862-46CF-9DDC-A52E4BA6C130}
 	EndGlobalSection
 EndGlobal

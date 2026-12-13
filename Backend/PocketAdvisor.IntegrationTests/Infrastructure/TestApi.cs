@@ -72,6 +72,27 @@ internal static class TestApi
 
     #endregion
 
+    #region CreateMetricsClient
+
+    /// <summary>
+    /// Creates a client of the metrics port of the API under test, as Prometheus reaches it.
+    /// </summary>
+    /// <returns>The new client. The caller disposes it.</returns>
+    public static HttpClient CreateMetricsClient()
+    {
+        return new(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        })
+        {
+            BaseAddress = TestSettings.MetricsUrl,
+            Timeout = RequestTimeout
+        };
+    }
+
+    #endregion
+
     #region NewEmail
 
     /// <summary>

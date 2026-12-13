@@ -6,7 +6,7 @@ description: >-
 type: application
 
 # The version of the chart itself. Raise it when the templates or the default values change.
-version: 0.2.1
+version: 0.2.2
 
 # The application release the chart is tested with. It is only the default image tag:
 # an environment pins the version it runs with image.tag in its own values file.
