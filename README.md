@@ -18,6 +18,7 @@
 
 ![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
 ![Dockerfile lint: hadolint](https://img.shields.io/badge/Dockerfile%20lint-hadolint-2496ED?logo=docker&logoColor=white)
+![Load test: k6](https://img.shields.io/badge/load%20test-k6-7D64FF?logo=k6&logoColor=white)
 ![Actions pinned by SHA](https://img.shields.io/badge/actions-pinned%20by%20SHA-2088FF?logo=githubactions&logoColor=white)
 
 A personal finance management web app for tracking income, expenses, and transfers across multiple accounts.
@@ -29,6 +30,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
 - For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell. Argo CD ([7](#7-continuous-delivery-with-argo-cd-gitops)) is installed into the cluster and needs no local tool of its own
 - For the infrastructure as code ([9](#9-infrastructure-as-code-opentofu)): [OpenTofu](https://opentofu.org/docs/intro/install/) 1.12
+- For the load tests ([10.1](#101-load-tests)): [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) 2.4
 
 ---
 
@@ -384,7 +386,7 @@ backend-unit-tests  ─┤           ┌─ image-scan (pocketadvisor-api, pocke
 frontend-static     ─┤           │
 frontend-unit-tests ─┤           ├─ integration-tests (load ─ start ─ smoke test ─ full suite)
 dockerfile-lint     ─┼─ build ───┤
-secret-scan         ─┤           ├─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
+secret-scan         ─┤           ├─ kind-deploy (dev + staging ─ load tests ─ release and rollback under load ─ database loss ─ backup and restore)
 chart-lint          ─┤           │
 gate-tests          ─┤           └─ argocd (Argo CD syncs dev + staging from this commit ─ smoke test ─ self-heal)
 observability-config─┤
@@ -407,7 +409,7 @@ opentofu-static ─── opentofu (cluster ─ platform ─ root Application �
 | `opentofu-static` | Both OpenTofu stacks: `tofu fmt -check`, `tofu validate` with exactly the providers of the committed lock files, and a Trivy misconfiguration scan. | [9.7](#97-evidence-in-ci) |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
-| `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. Last, it rotates the token secrets of `dev` and checks that a token from before the rotation is rejected and a new login is accepted ([5.9](#59-secret-management-and-rotation)). | [6](#6-kubernetes-kind-and-helm) |
+| `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It measures a baseline load test against `dev`, then switches `dev` to another version and rolls it back while the load test runs, deletes the database pod under load and checks that the same baseline passes again, replaces the database pod and checks that the data is still there, and replaces the API pod. It takes a backup of `dev`, deletes the database volume, and restores the backup ([10](#10-reliability-and-recovery)). Last, it rotates the token secrets of `dev` and checks that a token from before the rotation is rejected and a new login is accepted ([5.9](#59-secret-management-and-rotation)). | [6](#6-kubernetes-kind-and-helm), [10](#10-reliability-and-recovery) |
 | `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release and the Secrets of both environments with the platform stack of OpenTofu (without the root Application), and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. Last, a new plan of the platform stack must find nothing to change. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
 | `opentofu` | Provisions the local platform from scratch with OpenTofu, as on a developer machine: rejects an untranslated `cluster.yaml` field (negative control), creates the cluster from a saved plan and compares it with `cluster.yaml`, applies the platform with the root Application and waits until it is Synced and Healthy, checks that a second plan of each stack finds no changes, and deletes a Secret by hand to check that the next plan finds exactly that drift and its apply corrects it. It needs no image, so it runs next to the build. | [9](#9-infrastructure-as-code-opentofu) |
 | `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy, together with the observability stack of section 8. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. Afterwards it checks the telemetry of the run: Prometheus scrapes the API and every rule evaluates, the SLIs have values, Loki has the request log, and Grafana provisioned the dashboards. | [2.8](#28-integration-tests), [8](#8-observability) |
@@ -709,7 +711,7 @@ helm template pocketadvisor deploy/charts/pocketadvisor --namespace pocketadviso
 trivy config --severity HIGH,CRITICAL deploy/charts/pocketadvisor
 ```
 
-The `kind-deploy` CI job runs the whole of this section on the built images: it deploys `dev` and `staging`, switches `dev` to another version and rolls it back, deletes the database pod and checks that the data survived on the persistent volume, and deletes the API pod and checks that it is replaced. It finishes with the rotation drill of the token secrets ([5.9](#59-secret-management-and-rotation)).
+The `kind-deploy` CI job runs the whole of this section on the built images: it deploys `dev` and `staging`, switches `dev` to another version and rolls it back under load ([10.1](#101-load-tests)), deletes the database pod and checks that the data survived on the persistent volume, and deletes the API pod and checks that it is replaced. It finishes with the rotation drill of the token secrets ([5.9](#59-secret-management-and-rotation)).
 
 ### 6.7 Data and clean-up
 
@@ -721,7 +723,7 @@ kubectl --context kind-pocketadvisor delete namespace pocketadvisor-dev         
 kind delete cluster --name pocketadvisor                                              # deletes everything
 ```
 
-The persistent volume of Kind is a directory inside the node container, not a backup. A backup of the database is not part of this setup yet.
+The persistent volume of Kind is a directory inside the node container, not a backup. Backups and restores are described in [10.2](#102-backup-and-restore).
 
 ## 7. Continuous delivery with Argo CD (GitOps)
 
@@ -942,7 +944,7 @@ Every object has exactly one owner. Two tools that both write an object would un
 | The root Application and its project | OpenTofu, platform stack | `deploy/argocd/bootstrap/` |
 | The environments' project and Applications, the workloads and the versions they run | Argo CD, from `main` | `deploy/argocd/apps/`, the chart, `deploy/environments/` |
 | The images | CI ([5](#5-continuous-integration)) | |
-| The data in the database volumes | Nobody: there is no backup yet ([6.7](#67-data-and-clean-up)) | |
+| The data in the database volumes | Nobody declares it: it is copied by `backup-database.sh` and brought back by `restore-database.sh` ([10.2](#102-backup-and-restore)) | |
 
 Argo CD never writes what OpenTofu manages: its projects do not allow Secrets, and `CreateNamespace` only creates a namespace that does not exist yet. CI checks the boundary from the other side: after Argo CD synced both environments and reverted the manual changes of the self-heal test, a new plan of the platform stack must find nothing to change ([9.7](#97-evidence-in-ci)).
 
@@ -1053,3 +1055,88 @@ What this does not show: a run on Windows, the developer's system (CI runs on Li
 - `install-opentofu.sh` pins OpenTofu by version and SHA-256 like Trivy. Updating it means changing both values and `required_version` in both stacks together.
 
 To delete everything, including the data: `kind delete cluster --name pocketadvisor`, then delete `terraform.tfstate` and its backups in both stack directories, because they describe a cluster that no longer exists. A `tofu destroy` stops on `prevent_destroy` by design ([9.5](#95-changes)).
+
+## 10. Reliability and recovery
+
+The SLOs of [8](#8-observability) say what "working" means; this section shows with measurements that the system keeps or regains that state when something goes wrong: under load, during a release and a rollback, when the database is lost for a moment, and when its data is lost for good. Every claim here is checked by the `kind-deploy` CI job on the built images, and its numbers are in the job summary of each run.
+
+| Path | Content |
+|---|---|
+| `deploy/load/k6/api-load.js` | The k6 load test: the measurement contract, the profiles and the SLO thresholds. |
+| `deploy/scripts/load-test.sh` | Runs it against an environment, through the same port mapping as a browser. |
+| `deploy/scripts/backup-database.sh`, `restore-database.sh` | The backup of a database and its restore. |
+| `.github/scripts/backup-restore-drill.sh`, `install-k6.sh` | The restore drill of CI, and the pinned k6 release. |
+| [Documentation/postmortems/](Documentation/postmortems/) | The postmortems of incidents, with their actions. |
+
+### 10.1 Load tests
+
+A measurement is only comparable to another one under the same conditions, so they are fixed in the script, not chosen per run:
+
+| | Choice | Why |
+|---|---|---|
+| Operation | One iteration is `GET /api/accounts` (balances aggregated in SQL) and `GET /api/categories` as the demo user, logged in once in `setup()` | The read path every page of the frontend starts with. The login allows 5 requests per minute ([Documentation](Documentation/DOCUMENTATION.md)), so a login per iteration would measure the rate limiter. |
+| Load model | Open: `constant-arrival-rate`, 10 iterations/s (20 requests/s) for 60 s | In a closed model the load drops when the API slows down, which hides the slowdown. Here iterations start on time; those that cannot start are counted in `dropped_iterations`. |
+| Thresholds | `http_req_failed` < 0.5%, `http_req_duration` p99 < 500 ms, `dropped_iterations` < 1, `checks` > 99.5% | The availability and latency SLOs of [Documentation/OBSERVABILITY.md](Documentation/OBSERVABILITY.md), applied to one run. The p99 covers all requests, not only the successful ones, so failing fast cannot look like getting faster. A run that did not deliver the planned load fails instead of passing with less. |
+| Timeout | 5 s per request | A hanging request becomes a failed one instead of stretching the run. |
+| Where | From the runner (or the developer machine) to the NodePort of `dev` | The path of a browser. The client-side duration includes the network and kube-proxy, so it is stricter than the SLI measured in the API. |
+
+20 requests/s is far above what one user produces, which is the point: it shows the headroom, and a release or a failure under it touches many requests, so a single bad one shows up.
+
+```bash
+deploy/scripts/load-test.sh dev                          # baseline, gated by the SLOs
+RATE=20 DURATION=2m deploy/scripts/load-test.sh dev       # the same contract at another rate
+deploy/scripts/load-test.sh dev experiment                # no thresholds, only measures
+```
+
+The summary is written to `load-results/` (git-ignored). k6 exits with 99 if a threshold, that is an SLO, was missed. k6 itself has to be installed (`install-k6.sh` pins it for CI, by version and SHA-256, like Trivy).
+
+What CI runs, in this order, against `dev`:
+
+| Step | Profile | What has to hold |
+|---|---|---|
+| Baseline load test | `baseline` | The SLO thresholds. This is the reference for the later runs. |
+| Switch dev to another version, then roll it back | `release`, for 240 s around the switch and the rollback | The same thresholds while pods are replaced twice. A request that hangs or fails on a pod that is shutting down fails the step. The step also fails if the measurement ended before the rollback did, because then it did not cover it. This is the lasting control of the [rollback incident](Documentation/postmortems/2026-12-13-rollback-requests-hang.md). |
+| Lose the database pod under load | `experiment` for 120 s, the database pod deleted after 20 s | Nothing during the outage: errors are expected and measured. The job summary shows the failed requests and when the database and the API were ready again. Then a new `baseline` run must pass, which is the evidence of the recovery, not only a Healthy answer. |
+
+The failure injection answers a question with a known answer in a measurable way. With one database instance (a deliberate choice for a single user, [6](#6-kubernetes-kind-and-helm)), losing its pod means the API cannot serve the read path until the new pod is ready. What the experiment adds is the size of that window under load, whether the API returns to normal without a restart, and whether anything stays broken afterwards, which the recovery baseline would show.
+
+### 10.2 Backup and restore
+
+The volume of the database outlives its pod ([6.7](#67-data-and-clean-up)), but it is lost with the claim, the node or the cluster, and a wrong change of the data is on it at once. A backup is a copy that is independent of all of these.
+
+```bash
+deploy/scripts/backup-database.sh dev                          # into backups/ (git-ignored)
+deploy/scripts/backup-database.sh dev /path/off/this/machine
+deploy/scripts/restore-database.sh dev backups/dev-<time>.dump   # asks for the environment name
+```
+
+**The backup** is `pg_dump` in the database pod, in the custom format, streamed to the machine that runs the script. `pg_dump` reads one consistent snapshot, so the API keeps running. The written file is read back with `pg_restore --list` before it gets its final name, and a SHA-256 file is written next to it, so a truncated or corrupt file fails at the backup, not on the day it is needed. The dump contains the password hashes and the refresh tokens of the users, so it is kept out of Git and has to be stored like a secret.
+
+**The restore** never overwrites the current database in place:
+
+1. The dump must match its `.sha256` file.
+2. It is restored into a new database next to the current one, in one transaction, so it arrives completely or not at all.
+3. The restored database must contain the migration history of the API.
+4. Only then are the two swapped: new connections to the current database are refused, its sessions ended, it is renamed to `<name>_before_restore_<time>`, and the restored one takes its name. The API reconnects by itself.
+
+A failed restore therefore leaves the current data untouched, and a finished one can be undone with the same swap in the other direction, because the previous database is kept until it is dropped by hand (the script prints the command). Nothing on the Kubernetes side is changed, so the restore works the same on an environment managed by Argo CD, whose self-heal would undo a scaled-down API. The price is that requests during the swap, well under a second, fail.
+
+**The drill** (`backup-restore-drill.sh`, in CI after the pod replacements) loses what the backup is for:
+
+| Step | Evidence |
+|---|---|
+| Account A is created, the row count of every table is recorded, a backup is taken. | |
+| Account B is created after the backup. | |
+| The StatefulSet and the claim of the database are deleted, and `dev` is installed again on a new, empty volume. | The drill accounts are not in the new database: the data is really lost. |
+| The backup is restored. | Every table has the row counts recorded at the backup. Account A is back and account B is not. |
+
+The job summary reports the time from the loss to the verified data, which is the measured recovery time for this environment, and the time between the backup and the loss.
+
+**The objectives this gives.** The recovery point (how much data a loss can take) is the time since the last backup: account B shows that what was written after it is gone. Backups are taken by hand, so for this single-user deployment the recovery point objective is "the last backup the user took", and taking one before a risky change (a migration, a restore, an upgrade of PostgreSQL) is part of that change. The recovery time is what the drill measures, a few minutes on a CI runner, most of it the reinstall.
+
+### 10.3 Limits
+
+- **Backups are taken by hand and stored where the script is run.** There is no schedule and no copy in a second location. A scheduled backup (a CronJob that writes to storage outside the cluster) would turn the recovery point into a number; it needs that storage first, which this local setup does not have.
+- **The restore drill runs on `dev`, not on `staging`.** `staging` has the same chart and scripts, but no data that CI could check without the credentials of a real user.
+- **The load tests run in CI, on a shared runner.** Absolute numbers vary between runs; the thresholds are far enough from the usual values that this does not decide a pass or a fail. Comparisons between runs use the artifacts of the same job.
+- **One API replica and one database instance.** They are deliberate ([6](#6-kubernetes-kind-and-helm), the in-memory rate limiter and the single user), so the loss of either is a short outage by design. The load tests measure its size instead of hiding it.
