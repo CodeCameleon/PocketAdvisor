@@ -6,11 +6,11 @@ description: >-
 type: application
 
 # The version of the chart itself. Raise it when the templates or the default values change.
-version: 0.2.2
+version: 0.2.3
 
 # The application release the chart is tested with. It is only the default image tag:
 # an environment pins the version it runs with image.tag in its own values file.
-appVersion: "0.5.0"
+appVersion: "1.0.0"
 
 # The probes, the security context fields and the API versions used here need at least 1.33.
 kubeVersion: ">=1.33.0-0"

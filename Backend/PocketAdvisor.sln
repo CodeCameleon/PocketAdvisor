@@ -58,6 +58,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\opentofu-ci-inputs.sh = ..\.github\scripts\opentofu-ci-inputs.sh
 		..\.github\scripts\opentofu-apply.sh = ..\.github\scripts\opentofu-apply.sh
 		..\.github\scripts\opentofu-no-changes.sh = ..\.github\scripts\opentofu-no-changes.sh
+		..\.github\scripts\install-k6.sh = ..\.github\scripts\install-k6.sh
+		..\.github\scripts\backup-restore-drill.sh = ..\.github\scripts\backup-restore-drill.sh
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"
@@ -95,6 +97,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{688B
 		..\deploy\scripts\deploy.sh = ..\deploy\scripts\deploy.sh
 		..\deploy\scripts\load-images.sh = ..\deploy\scripts\load-images.sh
 		..\deploy\scripts\wait-for-app.sh = ..\deploy\scripts\wait-for-app.sh
+		..\deploy\scripts\load-test.sh = ..\deploy\scripts\load-test.sh
+		..\deploy\scripts\restore-database.sh = ..\deploy\scripts\restore-database.sh
+		..\deploy\scripts\backup-database.sh = ..\deploy\scripts\backup-database.sh
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Charts", "Charts", "{2D2E5A63-AA8C-4682-920F-7FE1221D8C8F}"
@@ -218,6 +223,13 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{92D709A0
 		..\deploy\observability\prometheus\tests\pocketadvisor.test.yml = ..\deploy\observability\prometheus\tests\pocketadvisor.test.yml
 	EndProjectSection
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Load", "Load", "{7CED7FA8-134F-4147-ADE6-33CE397AC378}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "K6", "K6", "{838C1CD9-8C59-4C5A-BA25-9C2062B4CCF8}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\load\k6\api-load.js = ..\deploy\load\k6\api-load.js
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -296,5 +308,7 @@ Global
 		{450FE7D0-EB4D-4C8C-BAB2-105FF0E4A638} = {33271942-9FF5-48D2-8448-BB41428147A4}
 		{E7714CE7-F40A-42F8-B70E-2E926C60A8DD} = {5E4D931D-E862-46CF-9DDC-A52E4BA6C130}
 		{92D709A0-2983-45A6-A718-CD638E064A41} = {5E4D931D-E862-46CF-9DDC-A52E4BA6C130}
+		{7CED7FA8-134F-4147-ADE6-33CE397AC378} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{838C1CD9-8C59-4C5A-BA25-9C2062B4CCF8} = {7CED7FA8-134F-4147-ADE6-33CE397AC378}
 	EndGlobalSection
 EndGlobal
