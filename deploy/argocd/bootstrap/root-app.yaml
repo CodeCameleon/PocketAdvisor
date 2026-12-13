@@ -1,0 +1,30 @@
+# The root Application ("app of apps"): it keeps the AppProject and the Applications of the
+# environments (deploy/argocd/apps) in the state that main describes, so adding, changing or
+# removing an environment is a reviewed change in Git as well, not a command on the cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pocketadvisor-root
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: pocketadvisor
+spec:
+  project: pocketadvisor-gitops
+  source:
+    repoURL: https://github.com/CodeCameleon/PocketAdvisor.git
+    # main is the release branch: only reviewed changes that passed CI reach it.
+    targetRevision: main
+    path: deploy/argocd/apps
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      # An Application file removed from Git is removed from the cluster. The Applications
+      # carry no resources finalizer, so that only removes the Application, not the
+      # workloads and the data of its environment (see deploy/argocd/apps).
+      prune: true
+      selfHeal: true
+  revisionHistoryLimit: 10

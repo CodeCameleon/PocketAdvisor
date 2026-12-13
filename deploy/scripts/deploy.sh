@@ -2,8 +2,13 @@
 # Installs or upgrades the PocketAdvisor release of an environment, then tests it.
 #
 # Usage: deploy/scripts/deploy.sh <environment> [extra helm arguments...]
-#   deploy/scripts/deploy.sh dev
-#   deploy/scripts/deploy.sh dev --set image.tag=0.5.0      (a one-off version, not kept in Git)
+#   deploy/scripts/deploy.sh dev                            (the published images the environment pins)
+#   deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
+#                                                           (locally built images, as CI does, not kept in Git)
+#
+# This is the manual way, for a cluster without Argo CD (and for CI). Where Argo CD manages
+# an environment (README section 7), the script refuses to touch it: two tools writing the
+# same objects would undo each other's changes. There the change goes through Git instead.
 #
 # Every step uses the same inputs (chart, environment values and the extra arguments), so the
 # lint and the rendered manifest checked here are exactly what gets installed:
@@ -26,6 +31,16 @@ for secret in pocketadvisor-database pocketadvisor-secure-store; do
     exit 1
   fi
 done
+
+# An object that Argo CD applied carries its tracking annotation (the resource tracking
+# method is "annotation", deploy/argocd/install/argocd-cm.yaml).
+tracking_id="$(kubectl --context "${KUBE_CONTEXT}" -n "${NAMESPACE}" get deployment pocketadvisor-api \
+  --output 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/tracking-id}' --ignore-not-found 2> /dev/null || true)"
+if [ -n "${tracking_id}" ]; then
+  echo "${NAMESPACE} is managed by Argo CD (${tracking_id%%:*}). Change it with a pull request to main," \
+    "see README section 7, or delete the Application first." >&2
+  exit 1
+fi
 
 helm_inputs=("${CHART_DIR}" --namespace "${NAMESPACE}" --values "${VALUES_FILE}" "$@")
 

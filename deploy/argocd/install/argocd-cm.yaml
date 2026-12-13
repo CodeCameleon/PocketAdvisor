@@ -1,0 +1,24 @@
+# The settings of Argo CD that differ from (or must not silently change with) the upstream defaults.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+data:
+  # Argo CD records which Application owns an object in an annotation, not in the
+  # app.kubernetes.io/instance label. The chart sets that label itself (it is part of the
+  # immutable selectors), and the Applications render the chart with the release name
+  # "pocketadvisor", not with their own name, so label tracking would overwrite it.
+  # It is the default since Argo CD 3.0. It is written here so an upgrade cannot change it.
+  application.resourceTrackingMethod: annotation
+
+  # The cluster runs on a developer machine, so GitHub cannot call a webhook: Argo CD polls
+  # the repository instead. Every minute (plus up to 30 s of jitter) instead of every two,
+  # so a merged change reaches the cluster sooner. "Refresh" in the UI skips the wait.
+  timeout.reconciliation: 60s
+  timeout.reconciliation.jitter: 30s
+
+  # The only user is the local admin (its password is in the argocd-initial-admin-secret
+  # Secret). No anonymous access, and no terminal into the pods from the UI.
+  admin.enabled: "true"
+  users.anonymous.enabled: "false"
+  exec.enabled: "false"

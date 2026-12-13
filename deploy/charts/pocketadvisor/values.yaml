@@ -12,8 +12,8 @@
 nameOverride: ""
 fullnameOverride: ""
 
-# The shared version of the API and web images. The environments pin it, so switching
-# the version is a one-line change in their values file. Empty means the chart's appVersion.
+# The shared tag of the API and web images. The environments pin it together with the
+# digests of both images (deploy/environments). Empty means the chart's appVersion.
 image:
   tag: ""
 
