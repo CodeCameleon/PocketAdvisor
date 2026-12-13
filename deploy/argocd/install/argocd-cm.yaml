@@ -1,4 +1,6 @@
 # The settings of Argo CD that differ from (or must not silently change with) the upstream defaults.
+# Only data: deploy/opentofu/platform/argocd.tf merges it into the argocd-cm of the pinned
+# upstream manifest, which keeps its own metadata.
 apiVersion: v1
 kind: ConfigMap
 metadata:

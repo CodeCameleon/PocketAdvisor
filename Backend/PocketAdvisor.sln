@@ -54,6 +54,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\rotation-drill.sh = ..\.github\scripts\rotation-drill.sh
 		..\.github\scripts\scan-history-secrets.sh = ..\.github\scripts\scan-history-secrets.sh
 		..\.github\scripts\test-history-scan.sh = ..\.github\scripts\test-history-scan.sh
+		..\.github\scripts\install-opentofu.sh = ..\.github\scripts\install-opentofu.sh
+		..\.github\scripts\opentofu-ci-inputs.sh = ..\.github\scripts\opentofu-ci-inputs.sh
+		..\.github\scripts\opentofu-apply.sh = ..\.github\scripts\opentofu-apply.sh
+		..\.github\scripts\opentofu-no-changes.sh = ..\.github\scripts\opentofu-no-changes.sh
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"
@@ -90,8 +94,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{688B
 		..\deploy\scripts\create-secrets.sh = ..\deploy\scripts\create-secrets.sh
 		..\deploy\scripts\deploy.sh = ..\deploy\scripts\deploy.sh
 		..\deploy\scripts\load-images.sh = ..\deploy\scripts\load-images.sh
-		..\deploy\scripts\bootstrap-gitops.sh = ..\deploy\scripts\bootstrap-gitops.sh
-		..\deploy\scripts\install-argocd.sh = ..\deploy\scripts\install-argocd.sh
 		..\deploy\scripts\wait-for-app.sh = ..\deploy\scripts\wait-for-app.sh
 	EndProjectSection
 EndProject
@@ -135,7 +137,6 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Install", "Install", "{9BFE2E36-64F8-4497-9259-429564B909EC}"
 	ProjectSection(SolutionItems) = preProject
 		..\deploy\argocd\install\argocd-cm.yaml = ..\deploy\argocd\install\argocd-cm.yaml
-		..\deploy\argocd\install\kustomization.yaml = ..\deploy\argocd\install\kustomization.yaml
 		..\deploy\argocd\install\namespace.yaml = ..\deploy\argocd\install\namespace.yaml
 	EndProjectSection
 EndProject
@@ -143,6 +144,29 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Bootstrap", "Bootstrap", "{
 	ProjectSection(SolutionItems) = preProject
 		..\deploy\argocd\bootstrap\project.yaml = ..\deploy\argocd\bootstrap\project.yaml
 		..\deploy\argocd\bootstrap\root-app.yaml = ..\deploy\argocd\bootstrap\root-app.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "OpenTofu", "OpenTofu", "{93335C6D-B97E-4E5E-A73B-92ABE0B5A91E}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Cluster", "Cluster", "{6B39039F-D524-4C95-8281-6E9E1EC1E51C}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\opentofu\cluster\versions.tf = ..\deploy\opentofu\cluster\versions.tf
+		..\deploy\opentofu\cluster\variables.tf = ..\deploy\opentofu\cluster\variables.tf
+		..\deploy\opentofu\cluster\main.tf = ..\deploy\opentofu\cluster\main.tf
+		..\deploy\opentofu\cluster\outputs.tf = ..\deploy\opentofu\cluster\outputs.tf
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Platform", "Platform", "{74A7277D-4F3A-4BE3-82A7-81A5112A7A3B}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\opentofu\platform\versions.tf = ..\deploy\opentofu\platform\versions.tf
+		..\deploy\opentofu\platform\providers.tf = ..\deploy\opentofu\platform\providers.tf
+		..\deploy\opentofu\platform\variables.tf = ..\deploy\opentofu\platform\variables.tf
+		..\deploy\opentofu\platform\target.tf = ..\deploy\opentofu\platform\target.tf
+		..\deploy\opentofu\platform\environments.tf = ..\deploy\opentofu\platform\environments.tf
+		..\deploy\opentofu\platform\argocd.tf = ..\deploy\opentofu\platform\argocd.tf
+		..\deploy\opentofu\platform\bootstrap.tf = ..\deploy\opentofu\platform\bootstrap.tf
+		..\deploy\opentofu\platform\outputs.tf = ..\deploy\opentofu\platform\outputs.tf
+		..\deploy\opentofu\platform\secrets.auto.tfvars.example = ..\deploy\opentofu\platform\secrets.auto.tfvars.example
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Observability", "Observability", "{007DFA44-3C67-4368-B0C7-CD5F2CB6B433}"
@@ -256,6 +280,9 @@ Global
 		{4E987893-FCE8-4469-8C0E-0D23ACED5A95} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
 		{9BFE2E36-64F8-4497-9259-429564B909EC} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
 		{26C9EE67-5AE4-44BA-8755-C8F4977E04DE} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
+		{93335C6D-B97E-4E5E-A73B-92ABE0B5A91E} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{6B39039F-D524-4C95-8281-6E9E1EC1E51C} = {93335C6D-B97E-4E5E-A73B-92ABE0B5A91E}
+		{74A7277D-4F3A-4BE3-82A7-81A5112A7A3B} = {93335C6D-B97E-4E5E-A73B-92ABE0B5A91E}
 		{007DFA44-3C67-4368-B0C7-CD5F2CB6B433} = {3AE9872B-99A2-458B-8263-82962E33A020}
 		{A5C02A3D-8371-4C43-AE9B-5A7EFB15592E} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}
 		{30B856E1-C592-4A2F-A6EA-2D13AA30A59C} = {007DFA44-3C67-4368-B0C7-CD5F2CB6B433}

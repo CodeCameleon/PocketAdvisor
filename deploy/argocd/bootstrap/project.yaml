@@ -2,9 +2,10 @@
 # objects of deploy/argocd/apps, in the argocd namespace, and nothing else: the
 # workloads belong to the "pocketadvisor" project, which that directory defines.
 #
-# Applied once by deploy/scripts/bootstrap-gitops.sh, together with root-app.yaml. These two
-# are the only objects that are not reconciled from Git, because something has to point
-# Argo CD at the repository first. Re-run the script after changing them.
+# Applied by the platform stack of OpenTofu (deploy/opentofu/platform/bootstrap.tf), together
+# with root-app.yaml. These two are the only Argo CD objects that are not reconciled from Git,
+# because something has to point Argo CD at the repository first. A change of either reaches
+# the cluster with the next tofu plan and apply (README section 9).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:

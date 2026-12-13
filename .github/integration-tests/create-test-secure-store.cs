@@ -1,7 +1,7 @@
 #!/usr/bin/env dotnet
 // Creates a throwaway SecureStore for the integration tests (README section 2.8), and for the
 // Kind environments when deploy/scripts/create-secrets.sh runs with GENERATE_SECURE_STORE=1
-// (README section 6).
+// (README section 6) and for the OpenTofu platform stack in CI (.github/scripts/opentofu-ci-inputs.sh).
 //
 // The image contains no secrets, and no CI job uses repository secrets, so the API container of the
 // test run gets a store with test values instead: the credentials of the run's own throwaway database,
