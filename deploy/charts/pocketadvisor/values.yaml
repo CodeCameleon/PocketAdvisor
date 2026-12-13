@@ -1,0 +1,143 @@
+# Default values of the PocketAdvisor chart.
+#
+# The chart is installed once per environment, each in its own namespace, with that
+# environment's values file on top of these defaults (deploy/environments/<name>/values.yaml).
+# Only what really differs between environments belongs there. The shape of the
+# deployment stays here. values.schema.json validates the merged values before rendering.
+#
+# No secret is ever written into a values file. The database credentials and the
+# SecureStore of the API live in Kubernetes Secrets that are created out of band
+# (deploy/scripts/create-secrets.sh), the chart only refers to them by name.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The shared tag of the API and web images. The environments pin it together with the
+# digests of both images (deploy/environments). Empty means the chart's appVersion.
+image:
+  tag: ""
+
+# Names of existing docker-registry Secrets, for pulling the images from a private registry.
+imagePullSecrets: []
+
+api:
+  image:
+    # The image that CI publishes is ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api.
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api
+    # Overrides image.tag for the API only.
+    tag: ""
+    # sha256:... of the exact image; when set, it wins over the tag.
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # One instance on purpose, enforced by values.schema.json. The rate limiter keeps its
+  # counters in memory, so every replica would allow the full limit again, and the exchange
+  # rate worker runs inside the API process, so every replica would repeat the same fetches.
+  # A rolling update still briefly runs a second pod (maxSurge 1), so a release causes no outage.
+  replicas: 1
+
+  # ASPNETCORE_ENVIRONMENT. Development enables Swagger, the demo data (with publicly known
+  # credentials) and detailed errors, so it is only for a local environment.
+  environment: Production
+
+  # The address the browser uses to reach the API (the JWT issuer). The API URL of the
+  # frontend is this address with /api appended.
+  publicUrl: http://localhost:5078
+
+  service:
+    # NodePort makes the API reachable through the port mappings of the Kind cluster.
+    type: ClusterIP
+    port: 8080
+    # Only used with type NodePort.
+    nodePort: null
+
+  # SecureStore of the API: the encrypted store (secrets.bin) and its key (secrets.key).
+  secureStore:
+    existingSecret: pocketadvisor-secure-store
+
+  # Additional environment variables, for example a different Resend or exchange rate API URL.
+  extraEnv: []
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+web:
+  image:
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-web
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  # The web container only serves static files, so it can run more than one replica.
+  replicas: 1
+
+  # The address the browser uses to open the application. The API allows CORS requests
+  # from it and builds the links of the emails from it.
+  publicUrl: http://localhost:4200
+
+  service:
+    type: ClusterIP
+    port: 8080
+    nodePort: null
+
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+database:
+  image:
+    repository: postgres
+    # The same major version as docker-compose.yml, whose tag Dependabot keeps up to date.
+    tag: 19-alpine
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  name: PocketAdvisor
+
+  # The database username and password, in the keys "username" and "password". They must
+  # match ConnectionStrings:DefaultUsername and ConnectionStrings:DefaultPassword in the
+  # SecureStore of the API.
+  existingSecret: pocketadvisor-database
+
+  persistence:
+    size: 1Gi
+    # Empty means the default StorageClass of the cluster (standard in Kind).
+    storageClass: ""
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Only the API pods may connect to the database.
+networkPolicy:
+  enabled: true
+
+# How a new version replaces the old one. With maxUnavailable 0 an old pod is only removed
+# after its replacement is ready, so a release that never becomes ready leaves the old version
+# serving, and the rollout reports a failure after progressDeadlineSeconds.
+rollout:
+  maxSurge: 1
+  maxUnavailable: 0
+  minReadySeconds: 5
+  progressDeadlineSeconds: 300
+  # How many old ReplicaSets are kept for kubectl rollout undo.
+  revisionHistoryLimit: 5
+  # Connection draining. A pod that is being replaced keeps serving for drainSeconds (preStop
+  # sleep), because the Service endpoints and kube-proxy rules only stop sending it traffic
+  # a moment after the termination starts. Without it, requests that still reach the old pod
+  # during a release or rollback hang or are refused.
+  drainSeconds: 5
+  # The time the process gets after the drain to shut down gracefully (ASP.NET Core and nginx
+  # finish the requests in flight). The termination grace period of the pod is
+  # drainSeconds + shutdownSeconds, so the drain can never use up the shutdown time.
+  shutdownSeconds: 25

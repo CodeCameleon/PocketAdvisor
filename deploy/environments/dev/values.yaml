@@ -1,0 +1,38 @@
+# The dev environment: the namespace pocketadvisor-dev of the local Kind cluster
+# (deploy/kind/cluster.yaml). Argo CD keeps it in the state this file describes on main
+# (deploy/argocd/apps/pocketadvisor-dev.yaml, README section 7).
+#
+# It mirrors the local Docker Compose setup: Development mode with Swagger and the demo
+# data, reachable on http://localhost:4300 (frontend) and http://localhost:5300 (API).
+
+# The release this environment runs: the API and web images that CI published to GitHub
+# Container Registry for one commit of main. The digests decide what runs, because a tag can
+# be moved. The tag is that commit, it only names the release (and labels the pods).
+#
+# These three values change only through pull requests. The release workflow
+# (.github/workflows/release.yml) opens one after every published build of main that changed
+# the application, once it verified the signed build provenance of both digests. Rolling back
+# is reverting that pull request's commit. Empty until the first release pull request.
+image:
+  tag: ""
+
+api:
+  image:
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api
+    digest: ""
+  environment: Development
+  publicUrl: http://localhost:5300
+  service:
+    type: NodePort
+    # Mapped to 127.0.0.1:5300 by the Kind cluster.
+    nodePort: 30500
+
+web:
+  image:
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-web
+    digest: ""
+  publicUrl: http://localhost:4300
+  service:
+    type: NodePort
+    # Mapped to 127.0.0.1:4300 by the Kind cluster.
+    nodePort: 30400

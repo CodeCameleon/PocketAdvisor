@@ -1,0 +1,21 @@
+# The Argo CD installation of the local Kind cluster: the upstream manifest of one pinned
+# release plus the few settings of this project.
+#
+# Do not apply this directory directly: install.yaml is not stored in the repository.
+# deploy/scripts/install-argocd.sh copies this directory to a temporary one, downloads the
+# manifest of the pinned release next to it, checks its SHA-256 and only then applies it,
+# so what is installed is exactly the reviewed release, whatever happens to the upstream tag.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Every namespaced object of the upstream manifest goes to this namespace (the manifest
+# itself leaves the namespace to the command line).
+namespace: argocd
+
+resources:
+  - namespace.yaml
+  # https://raw.githubusercontent.com/argoproj/argo-cd/<commit of the release tag>/manifests/install.yaml
+  - install.yaml
+
+patches:
+  - path: argocd-cm.yaml

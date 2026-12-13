@@ -1,11 +1,11 @@
 # -----------------------------------------------------------------------------
 # nginx server configuration of the PocketAdvisor frontend container.
 #
-# nginx/render-config.mjs renders this template in the build stage of the
-# Dockerfile: it replaces ${API_URL} with the apiUrl of the environment file
-# the bundle was built with, so the Content-Security-Policy always allows
-# exactly the API the application calls. nginx's own variables (such as $uri)
-# are left untouched.
+# nginx/40-pocketadvisor-runtime-config.sh renders this template when the
+# container starts: it fills in the API_URL placeholder from the environment
+# variable of the same name, so the Content-Security-Policy always allows
+# exactly the API that config.js tells the application to call. nginx's own
+# variables (such as $uri) are left untouched.
 # -----------------------------------------------------------------------------
 
 # Hashed build output (main-XXXXXXXX.js, chunk-XXXXXXXX.js, styles-XXXXXXXX.css)
@@ -66,7 +66,14 @@ server {
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
     add_header Cache-Control $cache_control always;
 
-    # Liveness endpoint of the Docker health check.
+    # The runtime configuration of this deployment, written by the start-up script.
+    # It lives outside the web root, because the image's file system stays read-only
+    # in Kubernetes, and only the runtime directory is writable.
+    location = /config.js {
+        root /usr/share/nginx/runtime;
+    }
+
+    # Liveness endpoint of the Docker health check and the Kubernetes probes.
     location = /health {
         access_log off;
         default_type text/plain;

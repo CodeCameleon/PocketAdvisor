@@ -21,6 +21,16 @@ public sealed class ApplicationTests
     }
 
     [Test]
+    public async Task TheLivenessEndpointReportsHealthy()
+    {
+        using HttpClient client = TestApi.CreateClient();
+        using HttpResponseMessage response = await client.GetAsync(Routes.Liveness);
+
+        await HttpAssert.HasStatusAsync(response, HttpStatusCode.OK);
+        Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("Healthy"));
+    }
+
+    [Test]
     public async Task TheSwaggerDocumentIsNotServedOutsideDevelopment()
     {
         using HttpClient client = TestApi.CreateClient();

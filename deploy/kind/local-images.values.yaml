@@ -1,0 +1,21 @@
+# Runs an environment with the images built locally and loaded into the Kind node
+# (deploy/scripts/load-images.sh), instead of the published images its values file pins.
+# Given after the environment's file, so these values win:
+#
+#   bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
+#
+# The tag is the one the images were built with (APP_VERSION of .env, the commit in CI).
+# Used by deploy.sh on a cluster without Argo CD, and by CI, which tests the images it has
+# just built and not yet published. The digest of the environment's file would win over the
+# tag, so it is cleared. The node must never try to pull these images from a registry.
+api:
+  image:
+    repository: pocketadvisor-api
+    digest: ""
+    pullPolicy: Never
+
+web:
+  image:
+    repository: pocketadvisor-web
+    digest: ""
+    pullPolicy: Never

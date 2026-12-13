@@ -1,0 +1,26 @@
+# The project of the root Application (app of apps). It may only manage the Argo CD
+# objects of deploy/argocd/apps, in the argocd namespace, and nothing else: the
+# workloads belong to the "pocketadvisor" project, which that directory defines.
+#
+# Applied once by deploy/scripts/bootstrap-gitops.sh, together with root-app.yaml. These two
+# are the only objects that are not reconciled from Git, because something has to point
+# Argo CD at the repository first. Re-run the script after changing them.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: pocketadvisor-gitops
+  namespace: argocd
+spec:
+  description: The Argo CD configuration of PocketAdvisor (deploy/argocd/apps).
+  sourceRepos:
+    - https://github.com/CodeCameleon/PocketAdvisor.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  # No cluster-scoped object at all.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application

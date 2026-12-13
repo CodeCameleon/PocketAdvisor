@@ -1,0 +1,57 @@
+# The dev environment, reconciled from main: the chart, rendered with
+# deploy/environments/dev/values.yaml, into the namespace pocketadvisor-dev.
+#
+# The version it runs is the image reference in that values file. The release workflow
+# (.github/workflows/release.yml) proposes a new one, as a pull request, after every
+# published build of main that changed the application. Merging the pull request is the
+# release decision, Argo CD only applies it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pocketadvisor-dev
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: pocketadvisor
+    pocketadvisor/environment: dev
+  # No resources-finalizer on purpose: deleting this Application (or its file) leaves the
+  # workloads and the database of the environment running. Deleting an environment is a
+  # separate, deliberate step (README section 7.6).
+spec:
+  project: pocketadvisor
+  source:
+    repoURL: https://github.com/CodeCameleon/PocketAdvisor.git
+    targetRevision: main
+    path: deploy/charts/pocketadvisor
+    helm:
+      # The same release name as deploy/scripts/deploy.sh, so the objects have the same
+      # names (pocketadvisor-api, pocketadvisor-db, ...) whichever way an environment is
+      # installed. The default would be the Application name.
+      releaseName: pocketadvisor
+      # Relative to the chart directory. Only this file, on top of the chart's defaults.
+      valueFiles:
+        - ../../environments/dev/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pocketadvisor-dev
+  syncPolicy:
+    automated:
+      # An object removed from the chart is removed from the cluster. The database volume
+      # claim is not an object of the chart (the StatefulSet creates and retains it), so
+      # pruning never deletes the data.
+      prune: true
+      # A change made directly on the cluster (kubectl edit, scale, delete) is reverted to
+      # what Git describes. A deliberate change goes through a pull request instead.
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # Objects to delete are deleted only after everything else was applied and healthy.
+      - PruneLast=true
+    # A sync that fails (for example while the Secrets are still missing) is retried, with
+    # a growing delay, before it is reported as failed.
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  revisionHistoryLimit: 10

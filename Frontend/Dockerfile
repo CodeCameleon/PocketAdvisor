@@ -14,8 +14,7 @@ RUN --mount=type=cache,target=/root/.npm \
 
 ARG BUILD_CONFIGURATION=production
 COPY . .
-RUN npx ng build --configuration $BUILD_CONFIGURATION \
- && node --no-warnings nginx/render-config.mjs $BUILD_CONFIGURATION /src/default.conf
+RUN npx ng build --configuration $BUILD_CONFIGURATION
 
 # -----------------------------------------------------------------------------
 # Runtime stage: only nginx and the built static files.
@@ -35,12 +34,17 @@ ENV APP_VERSION=$APP_VERSION
 # 1.37.0-r32) as soon as Alpine publishes them, without waiting for a new base image.
 # The upgrade needs root, then the image switches back to the unprivileged user (UID 101)
 # of the base image.
+# The runtime directory receives config.js at start-up, so it belongs to that user as well.
 USER root
-RUN apk upgrade --no-cache
+RUN apk upgrade --no-cache \
+ && install -d -o 101 -g 101 /usr/share/nginx/runtime
 USER 101
 
-# Rendered in the build stage with the API URL of the bundle (see nginx/render-config.mjs).
-COPY --from=build /src/default.conf /etc/nginx/conf.d/default.conf
+# The API URL is not part of the image: the start-up script renders the server configuration
+# and config.js from the API_URL environment variable (see nginx/40-pocketadvisor-runtime-config.sh),
+# so the same image runs in every environment.
+COPY nginx/default.conf.template /etc/nginx/pocketadvisor/default.conf.template
+COPY --chmod=755 nginx/40-pocketadvisor-runtime-config.sh /docker-entrypoint.d/40-pocketadvisor-runtime-config.sh
 COPY --from=build /src/dist/PocketAdvisor.Client/browser /usr/share/nginx/html
 
 EXPOSE 8080
