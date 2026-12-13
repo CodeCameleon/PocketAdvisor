@@ -19,6 +19,9 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // Loads the application secrets from the secure store.
 builder.AddPocketAdvisorSecrets();
 
+// Reads the port that serves the metrics, so a missing setting stops the start right away.
+int metricsPort = builder.Configuration.GetTelemetryMetricsPort();
+
 // Adds the database context to the container.
 builder.Services.AddPocketAdvisorDbContext(
     builder.Configuration.GetDefaultConnectionString()
@@ -79,6 +82,9 @@ builder.Services.AddPocketAdvisorSwagger(builder.Environment);
 // Adds the health checks to the container.
 builder.Services.AddPocketAdvisorHealthChecks();
 
+// Adds the metrics (OpenTelemetry, exported in the Prometheus format) to the container.
+builder.Services.AddPocketAdvisorTelemetry();
+
 // Builds the web application.
 WebApplication app = builder.Build();
 
@@ -95,6 +101,14 @@ using (IServiceScope scope = app.Services.CreateScope())
         await seeder.SeedAsync();
     }
 }
+
+// Serves the metrics on the metrics port only. The metrics port serves nothing else,
+// and its requests are neither logged nor counted as traffic of the API.
+app.UsePocketAdvisorMetricsEndpoint(metricsPort);
+
+// Adds the middleware that writes one structured log event for every request. It runs
+// before the exception handling, so it logs the final status code, 500 included.
+app.UseMiddleware<RequestLoggingMiddleware>();
 
 // Adds the middleware for handling exceptions.
 app.UseMiddleware<ExceptionHandlingMiddleware>();

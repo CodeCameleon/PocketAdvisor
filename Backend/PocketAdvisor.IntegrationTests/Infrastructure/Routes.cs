@@ -21,6 +21,11 @@ internal static class Routes
     public static readonly Uri Liveness = Relative("health/live");
 
     /// <summary>
+    /// The Prometheus scrape endpoint, which is only served on the metrics port.
+    /// </summary>
+    public static readonly Uri Metrics = Relative("metrics");
+
+    /// <summary>
     /// The OpenAPI document, which is only served in Development.
     /// </summary>
     public static readonly Uri SwaggerDocument = Relative("swagger/v1/swagger.json");

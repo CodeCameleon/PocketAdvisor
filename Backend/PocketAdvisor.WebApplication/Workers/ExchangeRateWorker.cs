@@ -2,6 +2,7 @@ using FluentResults;
 using Microsoft.Extensions.Options;
 using PocketAdvisor.Services.Configurations;
 using PocketAdvisor.Services.Interfaces;
+using PocketAdvisor.WebApplication.Telemetry;
 
 namespace PocketAdvisor.WebApplication.Workers;
 
@@ -23,19 +24,22 @@ public sealed partial class ExchangeRateWorker
     /// <param name="exchangeRatesOptions">
     /// The exchange rates options for accessing the exchange rates configuration values.
     /// </param>
+    /// <param name="exchangeRateMetrics">The metrics that record the outcome of every update.</param>
     /// <exception cref="ArgumentNullException">
     /// If any of the given parameters is <see langword="null" />.
     /// </exception>
     public ExchangeRateWorker(ILogger<ExchangeRateWorker> logger, IServiceScopeFactory serviceScopeFactory,
-        IOptions<ExchangeRatesOptions> exchangeRatesOptions)
+        IOptions<ExchangeRatesOptions> exchangeRatesOptions, ExchangeRateMetrics exchangeRateMetrics)
     {
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(serviceScopeFactory);
         ArgumentNullException.ThrowIfNull(exchangeRatesOptions);
+        ArgumentNullException.ThrowIfNull(exchangeRateMetrics);
 
         Logger = logger;
         ServiceScopeFactory = serviceScopeFactory;
         ExchangeRatesOptions = exchangeRatesOptions;
+        ExchangeRateMetrics = exchangeRateMetrics;
     }
 
     #endregion
@@ -56,6 +60,11 @@ public sealed partial class ExchangeRateWorker
     /// The exchange rates options for accessing the exchange rates configuration values.
     /// </summary>
     private IOptions<ExchangeRatesOptions> ExchangeRatesOptions { get; }
+
+    /// <summary>
+    /// The metrics that record the outcome of every update.
+    /// </summary>
+    private ExchangeRateMetrics ExchangeRateMetrics { get; }
 
     #endregion
 
@@ -134,8 +143,13 @@ public sealed partial class ExchangeRateWorker
 
             if (result.IsFailed)
             {
+                ExchangeRateMetrics.RecordFailure();
                 LogUpdateFailed(Logger, result.Errors);
+
+                return;
             }
+
+            ExchangeRateMetrics.RecordSuccess();
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -144,6 +158,7 @@ public sealed partial class ExchangeRateWorker
         }
         catch (Exception exception)
         {
+            ExchangeRateMetrics.RecordFailure();
             LogUpdateFailedUnexpectedly(Logger, exception);
         }
     }
