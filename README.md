@@ -540,7 +540,7 @@ The cluster is a single node inside Docker. It shows how the deployment, the pro
 
 ### 6.2 Build and load the images
 
-The environments pin the images that CI published to GitHub Container Registry ([5.7](#57-publishing-and-attestations)), by digest. To run images built on your machine instead, build them and load them into the node: a Kind node has its own image store, separate from Docker's. `docker compose build` tags them with `APP_VERSION` of `.env` (`0.4.0` here), and `deploy.sh` then gets the same version with the override file (6.4). With `APP_VERSION=0.4.0` in `.env`:
+The environments pin the images that CI published to GitHub Container Registry ([5.7](#57-publishing-and-attestations)), by digest. To run images built on your machine instead, build them and load them into the node: a Kind node has its own image store, separate from Docker's. `docker compose build` tags them with `APP_VERSION` of `.env` (`0.5.0` here), and `deploy.sh` then gets the same version with the override file (6.4). With `APP_VERSION=0.5.0` in `.env`:
 
 ```bash
 docker compose build api web
@@ -568,8 +568,8 @@ For real isolation, give each environment its own store and credentials. `GENERA
 ### 6.4 Deploy an environment
 
 ```bash
-bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
-bash deploy/scripts/deploy.sh staging --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
+bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.5.0
+bash deploy/scripts/deploy.sh staging --values deploy/kind/local-images.values.yaml --set image.tag=0.5.0
 ```
 
 Without the two extra arguments, `deploy.sh` installs the published release that the environment's values file pins. `deploy.sh` uses the same inputs (the chart, the environment's values file and any extra arguments) for every step, so what is checked is exactly what gets installed:
@@ -608,7 +608,7 @@ helm rollback pocketadvisor <revision> --kube-context kind-pocketadvisor -n pock
 kubectl --context kind-pocketadvisor -n pocketadvisor-dev rollout status deployment/pocketadvisor-api
 ```
 
-The `APP VERSION` column of `helm history` is only the `appVersion` metadata of the chart, so it stays `0.4.0` whatever image a revision runs. What actually runs is the image of the Deployments, which `deploy.sh` prints at the end:
+The `APP VERSION` column of `helm history` is only the `appVersion` metadata of the chart, so it stays `0.5.0` whatever image a revision runs. What actually runs is the image of the Deployments, which `deploy.sh` prints at the end:
 
 ```bash
 kubectl --context kind-pocketadvisor -n pocketadvisor-dev get deployments \
