@@ -16,6 +16,11 @@ internal static class Routes
     public static readonly Uri Health = Relative("health");
 
     /// <summary>
+    /// The liveness endpoint, which runs no health check.
+    /// </summary>
+    public static readonly Uri Liveness = Relative("health/live");
+
+    /// <summary>
     /// The OpenAPI document, which is only served in Development.
     /// </summary>
     public static readonly Uri SwaggerDocument = Relative("swagger/v1/swagger.json");
