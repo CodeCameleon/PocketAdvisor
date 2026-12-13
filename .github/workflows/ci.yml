@@ -779,7 +779,7 @@ jobs:
     name: Kind deployment
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # What the build job reported through its outputs (not read from the artifact).
       EXPECTED_API_IMAGE_ID: ${{ needs.build.outputs.api_image_id }}
@@ -859,14 +859,42 @@ jobs:
           [ "$(login http://localhost:5300)" = "201" ] || { echo "The demo login failed in dev." >&2; exit 1; }
           [ "$(login http://127.0.0.1:5301)" != "201" ] || { echo "staging has the demo data." >&2; exit 1; }
           echo "The demo login works in dev and is rejected in staging."
+      # The pinned k6 release, checked against the SHA-256 recorded in the script.
+      - name: Install k6
+        run: bash .github/scripts/install-k6.sh
+      # The reference measurement (README section 10.1): the read path of dev at 10 iterations/s
+      # (20 requests/s) for one minute, from the runner through the port mapping, gated by the SLOs.
+      - name: Baseline load test
+        env:
+          RESULTS_DIR: load-results
+        run: |
+          status=0
+          bash deploy/scripts/load-test.sh dev baseline || status=$?
+          cat load-results/dev-baseline.md >> "${GITHUB_STEP_SUMMARY}" || true
+          exit "${status}"
       # Version switching and rollback on dev. The same image under a second tag stands in for
       # the next version: the new tag changes the pod template, so it is a real rolling update.
+      #
+      # Both happen under load: the durable control of the rollout incident
+      # (Documentation/postmortems/2026-12-13-rollback-requests-hang.md). k6 runs in the background
+      # for a fixed time that covers the switch and the rollback, with the SLO thresholds, so a
+      # request that fails or hangs on a pod being replaced fails this step.
       - name: Switch dev to another version, then roll it back
+        env:
+          RESULTS_DIR: load-results
+          RELEASE_LOAD_SECONDS: 240
         run: |
           next="${APP_VERSION}-next"
           docker image tag "pocketadvisor-api:${APP_VERSION}" "pocketadvisor-api:${next}"
           docker image tag "pocketadvisor-web:${APP_VERSION}" "pocketadvisor-web:${next}"
           bash deploy/scripts/load-images.sh "${next}"
+
+          load_log="${RUNNER_TEMP}/load-release.log"
+          load_started="$(date +%s)"
+          DURATION="${RELEASE_LOAD_SECONDS}s" bash deploy/scripts/load-test.sh dev release > "${load_log}" 2>&1 &
+          load_pid=$!
+          # Steady load before the first pod is replaced.
+          sleep 15
 
           running_image() {
             kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev get deployment "pocketadvisor-$1" \
@@ -902,6 +930,68 @@ jobs:
           expect_version "${APP_VERSION}"
           helm test pocketadvisor --kube-context "${KUBE_CONTEXT}" -n pocketadvisor-dev --logs
           helm history pocketadvisor --kube-context "${KUBE_CONTEXT}" -n pocketadvisor-dev
+
+          # The measurement only counts if it covered the whole switch and rollback.
+          covered="$(( $(date +%s) - load_started ))"
+          if [ "${covered}" -ge "${RELEASE_LOAD_SECONDS}" ]; then
+            echo "The load test ended before the rollback was finished (${covered} s). Raise RELEASE_LOAD_SECONDS." >&2
+            exit 1
+          fi
+          load_status=0
+          wait "${load_pid}" || load_status=$?
+          cat "${load_log}"
+          cat load-results/dev-release.md >> "${GITHUB_STEP_SUMMARY}" || true
+          if [ "${load_status}" -ne 0 ]; then
+            echo "Requests failed or were too slow during the release or the rollback (k6 exit code ${load_status})." >&2
+            exit 1
+          fi
+          echo "The switch and the rollback finished ${covered} s into the load test, without missing an SLO threshold."
+      # Failure injection (README section 10.1): the database pod is deleted while dev is under
+      # load. Errors are expected, so the experiment profile measures them instead of failing the
+      # job. What has to hold is the recovery: the same baseline as before the injection must pass.
+      - name: Lose the database pod under load, then check the recovery
+        env:
+          RESULTS_DIR: load-results
+        run: |
+          kubectl_dev() { kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev "$@"; }
+          load_log="${RUNNER_TEMP}/load-experiment.log"
+          DURATION=120s bash deploy/scripts/load-test.sh dev experiment > "${load_log}" 2>&1 &
+          load_pid=$!
+          sleep 20
+
+          injected="$(date +%s)"
+          kubectl_dev delete pod pocketadvisor-db-0 --wait=true
+          kubectl_dev rollout status statefulset/pocketadvisor-db --timeout 180s
+          kubectl_dev wait pod/pocketadvisor-db-0 --for=condition=Ready --timeout=180s
+          database_ready="$(date +%s)"
+          healthy=""
+          for _ in $(seq 1 60); do
+            if [ "$(curl --silent --max-time 5 http://localhost:5300/health || true)" = "Healthy" ]; then
+              healthy="$(date +%s)"
+              break
+            fi
+            sleep 1
+          done
+          [ -n "${healthy}" ] || { echo "dev did not report Healthy within 60 s after the database was ready." >&2; exit 1; }
+
+          # Without thresholds k6 only fails if it could not run at all (for example the login).
+          load_status=0
+          wait "${load_pid}" || load_status=$?
+          cat "${load_log}"
+          [ "${load_status}" -eq 0 ] || { echo "The experiment run itself failed (k6 exit code ${load_status})." >&2; exit 1; }
+          {
+            cat load-results/dev-experiment.md
+            echo "| Event | Seconds after the pod was deleted |"
+            echo "|---|---|"
+            echo "| Database pod ready again | $((database_ready - injected)) |"
+            echo "| API reports Healthy from outside | $((healthy - injected)) |"
+            echo
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          status=0
+          RESULTS_SUFFIX=recovery bash deploy/scripts/load-test.sh dev baseline || status=$?
+          cat load-results/dev-baseline-recovery.md >> "${GITHUB_STEP_SUMMARY}" || true
+          [ "${status}" -eq 0 ] || { echo "After the database came back, dev does not meet the baseline again." >&2; exit 1; }
       # Recovery: a lost database pod comes back with its data, because the data is on the
       # persistent volume, and the API becomes ready again without a restart of its own.
       # A lost API pod is replaced by the Deployment.
@@ -938,6 +1028,11 @@ jobs:
           kubectl_dev rollout status deployment/pocketadvisor-api --timeout 180s
           wait_healthy
           echo "The API pod was replaced and dev reports Healthy."
+      # Backup and restore (README section 10.2): a backup of dev is taken, the database volume is
+      # deleted, the environment is reinstalled on a new empty volume, and the backup is restored.
+      # The data written before the backup must be back and the data written after it must not.
+      - name: Back up dev, lose its database volume, restore it
+        run: bash .github/scripts/backup-restore-drill.sh
       # Secret rotation: the token secrets of dev are replaced and the API restarted. The token of a
       # login before the rotation must then be rejected (401) and a new login accepted (200), both
       # on the same request, so neither result alone can pass by accident (README section 5.9).
@@ -945,6 +1040,15 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci-dev-throwaway
         run: bash .github/scripts/rotation-drill.sh
+      # The load test summaries, for comparing runs (README section 10.1).
+      - name: Keep the load test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-test-results-${{ github.sha }}-${{ github.run_attempt }}
+          path: load-results/
+          retention-days: 30
+          if-no-files-found: warn
       # What explains a failed deployment: the objects, their events and the logs.
       - name: Collect diagnostics
         if: ${{ failure() }}
