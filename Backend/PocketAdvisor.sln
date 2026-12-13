@@ -61,6 +61,7 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Kind", "Kind", "{F9E8110E-2521-4AD0-94DA-509D4F562F55}"
 	ProjectSection(SolutionItems) = preProject
 		..\deploy\kind\cluster.yaml = ..\deploy\kind\cluster.yaml
+		..\deploy\kind\local-images.values.yaml = ..\deploy\kind\local-images.values.yaml
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Environments", "Environments", "{B6197A77-772A-4B4F-AEFC-F568D90114AA}"
@@ -81,6 +82,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{688B
 		..\deploy\scripts\create-secrets.sh = ..\deploy\scripts\create-secrets.sh
 		..\deploy\scripts\deploy.sh = ..\deploy\scripts\deploy.sh
 		..\deploy\scripts\load-images.sh = ..\deploy\scripts\load-images.sh
+		..\deploy\scripts\bootstrap-gitops.sh = ..\deploy\scripts\bootstrap-gitops.sh
+		..\deploy\scripts\install-argocd.sh = ..\deploy\scripts\install-argocd.sh
+		..\deploy\scripts\wait-for-app.sh = ..\deploy\scripts\wait-for-app.sh
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Charts", "Charts", "{2D2E5A63-AA8C-4682-920F-7FE1221D8C8F}"
@@ -109,6 +113,28 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{5E6454D5-BD43-43D5-9731-BEE541D8D6F5}"
 	ProjectSection(SolutionItems) = preProject
 		..\deploy\charts\pocketadvisor\templates\tests\smoke-test.yaml = ..\deploy\charts\pocketadvisor\templates\tests\smoke-test.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Argo CD", "Argo CD", "{90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Apps", "Apps", "{4E987893-FCE8-4469-8C0E-0D23ACED5A95}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\argocd\apps\pocketadvisor-dev.yaml = ..\deploy\argocd\apps\pocketadvisor-dev.yaml
+		..\deploy\argocd\apps\pocketadvisor-staging.yaml = ..\deploy\argocd\apps\pocketadvisor-staging.yaml
+		..\deploy\argocd\apps\project.yaml = ..\deploy\argocd\apps\project.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Install", "Install", "{9BFE2E36-64F8-4497-9259-429564B909EC}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\argocd\install\argocd-cm.yaml = ..\deploy\argocd\install\argocd-cm.yaml
+		..\deploy\argocd\install\kustomization.yaml = ..\deploy\argocd\install\kustomization.yaml
+		..\deploy\argocd\install\namespace.yaml = ..\deploy\argocd\install\namespace.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Bootstrap", "Bootstrap", "{26C9EE67-5AE4-44BA-8755-C8F4977E04DE}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\argocd\bootstrap\project.yaml = ..\deploy\argocd\bootstrap\project.yaml
+		..\deploy\argocd\bootstrap\root-app.yaml = ..\deploy\argocd\bootstrap\root-app.yaml
 	EndProjectSection
 EndProject
 Global
@@ -171,5 +197,9 @@ Global
 		{D04CEFA3-B702-4BCC-B3EE-E825F2E1D1F4} = {2D2E5A63-AA8C-4682-920F-7FE1221D8C8F}
 		{8C903445-68AC-4686-BCE5-F6C8912C4DE0} = {D04CEFA3-B702-4BCC-B3EE-E825F2E1D1F4}
 		{5E6454D5-BD43-43D5-9731-BEE541D8D6F5} = {8C903445-68AC-4686-BCE5-F6C8912C4DE0}
+		{90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{4E987893-FCE8-4469-8C0E-0D23ACED5A95} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
+		{9BFE2E36-64F8-4497-9259-429564B909EC} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
+		{26C9EE67-5AE4-44BA-8755-C8F4977E04DE} = {90132AE5-EDF1-42E6-B58F-CDBEB61DBDEC}
 	EndGlobalSection
 EndGlobal

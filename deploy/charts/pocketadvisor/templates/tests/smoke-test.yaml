@@ -1,6 +1,9 @@
 {{- $fullname := include "pocketadvisor.fullname" . -}}
 {{- $apiUrl := printf "%s/api" (trimSuffix "/" .Values.api.publicUrl) -}}
-# helm test: checks the Service paths from inside the namespace, after the release is ready.
+# The smoke test of a release: checks the Service paths from inside the namespace, after the
+# release is ready. Installed with Helm (deploy/scripts/deploy.sh) it is the helm test.
+# Argo CD does not run Helm test hooks, so the same pod is also an Argo CD PostSync hook: it
+# runs after every sync, once every workload is healthy, and its failure fails the sync.
 # It runs the web image of the release, which already contains BusyBox wget, so the test
 # needs no extra image. It checks that
 #   - the API answers Healthy on its Service, so it is up and reaches the database,
@@ -15,7 +18,11 @@ metadata:
     app.kubernetes.io/component: smoke-test
   annotations:
     helm.sh/hook: test
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: PostSync
+    # The pod is kept until the next test or sync replaces it, so kubectl logs shows the last
+    # result. Argo CD also reads the Helm policy, so it must not delete a succeeded pod either.
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false

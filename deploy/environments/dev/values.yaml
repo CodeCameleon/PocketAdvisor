@@ -1,20 +1,25 @@
 # The dev environment: the namespace pocketadvisor-dev of the local Kind cluster
-# (deploy/kind/cluster.yaml). Installed with deploy/scripts/deploy.sh dev.
+# (deploy/kind/cluster.yaml). Argo CD keeps it in the state this file describes on main
+# (deploy/argocd/apps/pocketadvisor-dev.yaml, README section 7).
 #
 # It mirrors the local Docker Compose setup: Development mode with Swagger and the demo
 # data, reachable on http://localhost:4300 (frontend) and http://localhost:5300 (API).
 
-# The released version of both images. Switching the version of this environment means
-# changing this line (or passing --set image.tag=... for a one-off test).
+# The release this environment runs: the API and web images that CI published to GitHub
+# Container Registry for one commit of main. The digests decide what runs, because a tag can
+# be moved. The tag is that commit, it only names the release (and labels the pods).
+#
+# These three values change only through pull requests. The release workflow
+# (.github/workflows/release.yml) opens one after every published build of main that changed
+# the application, once it verified the signed build provenance of both digests. Rolling back
+# is reverting that pull request's commit. Empty until the first release pull request.
 image:
-  tag: "0.4.0"
+  tag: ""
 
 api:
   image:
-    # Built locally and loaded into the cluster with deploy/scripts/load-images.sh, so the
-    # node must never try to pull it from a registry.
-    repository: pocketadvisor-api
-    pullPolicy: Never
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api
+    digest: ""
   environment: Development
   publicUrl: http://localhost:5300
   service:
@@ -24,8 +29,8 @@ api:
 
 web:
   image:
-    repository: pocketadvisor-web
-    pullPolicy: Never
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-web
+    digest: ""
   publicUrl: http://localhost:4300
   service:
     type: NodePort

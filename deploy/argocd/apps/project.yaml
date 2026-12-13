@@ -1,0 +1,50 @@
+# The project of the PocketAdvisor environments: where their desired state may come from,
+# where it may be applied, and which kinds of objects Argo CD may create there. Anything
+# else in the rendered chart makes the sync fail instead of being applied.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: pocketadvisor
+  namespace: argocd
+spec:
+  description: The PocketAdvisor environments of the local Kind cluster.
+  # Only this repository.
+  sourceRepos:
+    - https://github.com/CodeCameleon/PocketAdvisor.git
+  # Only the namespaces of the two environments, in the cluster Argo CD runs in.
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: pocketadvisor-dev
+    - server: https://kubernetes.default.svc
+      namespace: pocketadvisor-staging
+  # The only cluster-scoped object: the namespace of an environment (CreateNamespace=true).
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  # Exactly the kinds the chart renders. Secrets are deliberately missing: they never come
+  # from Git, deploy/scripts/create-secrets.sh creates them out of band, so Argo CD can
+  # neither create nor overwrite them.
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: ""
+      kind: Service
+    # The smoke test hook that runs after every sync.
+    - group: ""
+      kind: Pod
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  # Reports objects in the environments' namespaces that no Application owns, so something
+  # created by hand shows up in the UI. The Secrets and the database volume claim are
+  # expected to be there without an owner, so they are not reported.
+  orphanedResources:
+    warn: true
+    ignore:
+      - kind: Secret
+        name: pocketadvisor-database
+      - kind: Secret
+        name: pocketadvisor-secure-store
+      - kind: PersistentVolumeClaim
+        name: data-pocketadvisor-db-0

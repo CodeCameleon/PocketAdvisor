@@ -1,5 +1,6 @@
 # The staging environment: the namespace pocketadvisor-staging of the local Kind cluster
-# (deploy/kind/cluster.yaml). Installed with deploy/scripts/deploy.sh staging.
+# (deploy/kind/cluster.yaml). Argo CD keeps it in the state this file describes on main
+# (deploy/argocd/apps/pocketadvisor-staging.yaml, README section 7).
 #
 # It runs with the configuration of a deployment (Production mode: no Swagger, no demo
 # data, no exception details) and its own database, secrets and ports, so a version can be
@@ -7,15 +8,17 @@
 # purpose: browsers keep cookies per host name, not per port, so the refresh token cookies
 # of dev and staging do not overwrite each other.
 
-# The released version of both images. A version is promoted from dev by changing this
-# line to a version that has already run in dev.
+# The release this environment runs, identified by the image digests (see the dev file).
+# Only promoted, never built for staging: the release workflow (.github/workflows/release.yml,
+# run by hand with environment "staging") copies the exact tag and digests that dev runs
+# into these three values, in a pull request. Empty until the first promotion.
 image:
-  tag: "0.4.0"
+  tag: ""
 
 api:
   image:
-    repository: pocketadvisor-api
-    pullPolicy: Never
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api
+    digest: ""
   environment: Production
   publicUrl: http://127.0.0.1:5301
   service:
@@ -25,8 +28,8 @@ api:
 
 web:
   image:
-    repository: pocketadvisor-web
-    pullPolicy: Never
+    repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-web
+    digest: ""
   # Two instances, so deleting one pod or a rolling update never leaves the frontend
   # without a ready instance.
   replicas: 2
