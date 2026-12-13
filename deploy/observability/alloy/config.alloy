@@ -1,0 +1,81 @@
+// The log collector of the local observability stack (docker-compose.yml, profile "observability").
+// It reads the output of the PocketAdvisor containers through the Docker API and sends it to Loki.
+// Check it with `alloy fmt` (README section 8.4).
+
+// Every container of the Docker host...
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// ...but only the api, web and db services of this Compose project are kept, each with its
+// service name as the "service" label. COMPOSE_PROJECT is set by docker-compose.yml.
+discovery.relabel "pocketadvisor" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = sys.env("COMPOSE_PROJECT")
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "api|web|db"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "pocketadvisor" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.pocketadvisor.output
+  forward_to = [loki.process.pocketadvisor.receiver]
+}
+
+loki.process "pocketadvisor" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.static_labels {
+    values = {
+      environment = "local",
+    }
+  }
+
+  // The API writes one JSON object per line (Logging:Console:FormatterName = json). Only the level
+  // becomes a label, because it has a few values. The trace ID and the category are kept as
+  // structured metadata: they can be searched for, without a new stream for every value.
+  stage.match {
+    selector = "{service=\"api\"}"
+
+    stage.json {
+      expressions = {
+        level    = "LogLevel",
+        category = "Category",
+        trace_id = "State.TraceId || Scopes[0].TraceId",
+      }
+    }
+
+    stage.labels {
+      values = {
+        level = "",
+      }
+    }
+
+    stage.structured_metadata {
+      values = {
+        category = "",
+        trace_id = "",
+      }
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

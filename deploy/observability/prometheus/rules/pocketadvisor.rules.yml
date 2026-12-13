@@ -1,0 +1,277 @@
+# The SLIs, SLOs and alerts of the PocketAdvisor API.
+#
+# The measurement contract behind every expression (which requests count, what is good, where it is
+# measured, in which window) is written down in Documentation/OBSERVABILITY.md. A change of a rule
+# is a change of that contract: change both together, and extend tests/pocketadvisor.test.yml.
+#
+# Conventions:
+#   - Eligible requests are the requests of the API endpoints: http_route starts with "api/". The health
+#     checks are infrastructure, the scrape requests are not counted at all (TelemetryExtensions), and
+#     a request that matched no endpoint has no route. Including them would dilute the error ratio.
+#   - A counter is always rate()-d per series first and summed after, so a restart (a counter reset)
+#     of the API is handled per series.
+#   - A ratio has no value at all when there was no eligible request in its window: no traffic is
+#     neither 0% nor 100% errors. A missing 5xx series is a 0 only when there was traffic.
+
+groups:
+  # The objectives, kept in one place so the alerts and the dashboards use the same numbers.
+  - name: pocketadvisor-slo-objectives
+    rules:
+      # 99.5% of the eligible requests in 30 days do not fail with a 5xx status.
+      - record: pocketadvisor:slo_availability:objective
+        expr: vector(0.995)
+      # 99% of the eligible requests in 30 days are answered within the threshold.
+      - record: pocketadvisor:slo_latency:objective
+        expr: vector(0.99)
+      # Only for the dashboards: the bucket of http_server_request_duration_seconds with le="0.5"
+      # in the latency SLI below is the real threshold. A different threshold must be a bucket boundary.
+      - record: pocketadvisor:slo_latency:threshold_seconds
+        expr: vector(0.5)
+      # 99% of the time in 30 days the newest stored exchange rates are at most 12 hours old,
+      # that is two refresh intervals of the worker (ExchangeRates:RefreshIntervalHours = 6).
+      - record: pocketadvisor:slo_freshness:objective
+        expr: vector(0.99)
+      - record: pocketadvisor:slo_freshness:threshold_seconds
+        expr: vector(43200)
+
+  - name: pocketadvisor-sli
+    rules:
+      # Traffic: eligible requests per second, and their number in the windows of the alerts.
+      - record: pocketadvisor:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[5m]))
+      - record: pocketadvisor:http_requests:increase1h
+        expr: sum(increase(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[1h]))
+      - record: pocketadvisor:http_requests:increase6h
+        expr: sum(increase(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[6h]))
+
+      # Availability SLI, as its complement: the ratio of the eligible requests answered with a 5xx status.
+      - record: pocketadvisor:sli_availability_errors:ratio_rate5m
+        expr: |
+          (
+              sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+", http_response_status_code=~"5.."}[5m]))
+            or
+              0 * sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[5m]))
+          )
+          /
+          (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[5m])) > 0)
+      - record: pocketadvisor:sli_availability_errors:ratio_rate30m
+        expr: |
+          (
+              sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+", http_response_status_code=~"5.."}[30m]))
+            or
+              0 * sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30m]))
+          )
+          /
+          (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30m])) > 0)
+      - record: pocketadvisor:sli_availability_errors:ratio_rate1h
+        expr: |
+          (
+              sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+", http_response_status_code=~"5.."}[1h]))
+            or
+              0 * sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[1h]))
+          )
+          /
+          (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[1h])) > 0)
+      - record: pocketadvisor:sli_availability_errors:ratio_rate6h
+        expr: |
+          (
+              sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+", http_response_status_code=~"5.."}[6h]))
+            or
+              0 * sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[6h]))
+          )
+          /
+          (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[6h])) > 0)
+      - record: pocketadvisor:sli_availability_errors:ratio_rate30d
+        expr: |
+          (
+              sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+", http_response_status_code=~"5.."}[30d]))
+            or
+              0 * sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30d]))
+          )
+          /
+          (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30d])) > 0)
+
+      # Latency SLI, as its complement: the ratio of the eligible requests that took longer than 0.5 s
+      # in the application. The le="0.5" bucket is cumulative: it holds every request of at most 0.5 s.
+      - record: pocketadvisor:sli_latency_slow:ratio_rate5m
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="pocketadvisor-api", http_route=~"api/.+", le="0.5"}[5m]))
+            /
+            (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[5m])) > 0)
+          )
+      - record: pocketadvisor:sli_latency_slow:ratio_rate30m
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="pocketadvisor-api", http_route=~"api/.+", le="0.5"}[30m]))
+            /
+            (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30m])) > 0)
+          )
+      - record: pocketadvisor:sli_latency_slow:ratio_rate1h
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="pocketadvisor-api", http_route=~"api/.+", le="0.5"}[1h]))
+            /
+            (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[1h])) > 0)
+          )
+      - record: pocketadvisor:sli_latency_slow:ratio_rate6h
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="pocketadvisor-api", http_route=~"api/.+", le="0.5"}[6h]))
+            /
+            (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[6h])) > 0)
+          )
+      - record: pocketadvisor:sli_latency_slow:ratio_rate30d
+        expr: |
+          1 - (
+            sum(rate(http_server_request_duration_seconds_bucket{job="pocketadvisor-api", http_route=~"api/.+", le="0.5"}[30d]))
+            /
+            (sum(rate(http_server_request_duration_seconds_count{job="pocketadvisor-api", http_route=~"api/.+"}[30d])) > 0)
+          )
+
+      # Freshness SLI: whether the newest stored exchange rates are younger than the threshold. The age
+      # has no value until the first successful update after a start, and none while the API is not scraped.
+      - record: pocketadvisor:exchange_rates:age_seconds
+        expr: time() - max(pocketadvisor_exchange_rate_last_success_timestamp_seconds{job="pocketadvisor-api"})
+      - record: pocketadvisor:sli_freshness:good
+        expr: pocketadvisor:exchange_rates:age_seconds < bool pocketadvisor:slo_freshness:threshold_seconds
+
+  # The state of the error budgets over the SLO window (30 days, rolling), for the SLO dashboard.
+  - name: pocketadvisor-slo-budget
+    rules:
+      - record: pocketadvisor:slo_availability:error_budget_remaining
+        expr: 1 - pocketadvisor:sli_availability_errors:ratio_rate30d / (1 - pocketadvisor:slo_availability:objective)
+      - record: pocketadvisor:slo_latency:error_budget_remaining
+        expr: 1 - pocketadvisor:sli_latency_slow:ratio_rate30d / (1 - pocketadvisor:slo_latency:objective)
+      - record: pocketadvisor:sli_freshness_good:ratio_30d
+        expr: avg_over_time(pocketadvisor:sli_freshness:good[30d])
+      - record: pocketadvisor:slo_freshness:error_budget_remaining
+        expr: 1 - (1 - pocketadvisor:sli_freshness_good:ratio_30d) / (1 - pocketadvisor:slo_freshness:objective)
+
+  # The alerts. Every alert has an owner (the maintainer of the repository), a severity and a runbook
+  # in Documentation/OBSERVABILITY.md that says what it means and what to check first. The burn rate
+  # alerts follow the multi-window method of the Google SRE Workbook: both windows must be above the
+  # threshold, so a short spike does not page and a fixed problem stops the alert quickly. With the
+  # low traffic of one user, a single failed request could be a high ratio, so a burn rate alert also
+  # needs at least 10 eligible requests in its long window.
+  - name: pocketadvisor-alerts
+    rules:
+      - alert: PocketAdvisorApiAvailabilityFastBurn
+        expr: |
+          pocketadvisor:sli_availability_errors:ratio_rate1h > 14.4 * (1 - pocketadvisor:slo_availability:objective)
+          and
+          pocketadvisor:sli_availability_errors:ratio_rate5m > 14.4 * (1 - pocketadvisor:slo_availability:objective)
+          and
+          pocketadvisor:http_requests:increase1h >= 10
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The API uses up its availability error budget 14.4 times faster than allowed.
+          description: More than 7.2% of the API requests failed with a 5xx status in the last hour and in the last 5 minutes. At this rate 2% of the 30-day error budget is gone in one hour.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapiavailabilityfastburn
+
+      - alert: PocketAdvisorApiAvailabilitySlowBurn
+        expr: |
+          pocketadvisor:sli_availability_errors:ratio_rate6h > 6 * (1 - pocketadvisor:slo_availability:objective)
+          and
+          pocketadvisor:sli_availability_errors:ratio_rate30m > 6 * (1 - pocketadvisor:slo_availability:objective)
+          and
+          pocketadvisor:http_requests:increase6h >= 10
+        for: 15m
+        labels:
+          severity: warning
+          slo: availability
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The API uses up its availability error budget 6 times faster than allowed.
+          description: More than 3% of the API requests failed with a 5xx status in the last 6 hours and in the last 30 minutes. At this rate 5% of the 30-day error budget is gone in 6 hours.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapiavailabilityslowburn
+
+      - alert: PocketAdvisorApiLatencyFastBurn
+        expr: |
+          pocketadvisor:sli_latency_slow:ratio_rate1h > 14.4 * (1 - pocketadvisor:slo_latency:objective)
+          and
+          pocketadvisor:sli_latency_slow:ratio_rate5m > 14.4 * (1 - pocketadvisor:slo_latency:objective)
+          and
+          pocketadvisor:http_requests:increase1h >= 10
+        for: 2m
+        labels:
+          severity: critical
+          slo: latency
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The API uses up its latency error budget 14.4 times faster than allowed.
+          description: More than 14.4% of the API requests took longer than 0.5 seconds in the last hour and in the last 5 minutes.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapilatencyfastburn
+
+      - alert: PocketAdvisorApiLatencySlowBurn
+        expr: |
+          pocketadvisor:sli_latency_slow:ratio_rate6h > 6 * (1 - pocketadvisor:slo_latency:objective)
+          and
+          pocketadvisor:sli_latency_slow:ratio_rate30m > 6 * (1 - pocketadvisor:slo_latency:objective)
+          and
+          pocketadvisor:http_requests:increase6h >= 10
+        for: 15m
+        labels:
+          severity: warning
+          slo: latency
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The API uses up its latency error budget 6 times faster than allowed.
+          description: More than 6% of the API requests took longer than 0.5 seconds in the last 6 hours and in the last 30 minutes.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapilatencyslowburn
+
+      - alert: PocketAdvisorExchangeRatesStale
+        expr: pocketadvisor:exchange_rates:age_seconds > 43200
+        for: 15m
+        labels:
+          severity: warning
+          slo: freshness
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The newest stored exchange rates are older than 12 hours.
+          description: The exchange rate worker has not finished a successful update for more than two refresh intervals. The API stays healthy, but conversions use old rates.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorexchangeratesstale
+
+      # absent() has the job label of its selector, and "and on()" only requires that the API is scraped,
+      # so this does not fire while the API itself is down (PocketAdvisorApiScrapeFailing covers that).
+      - alert: PocketAdvisorExchangeRatesNeverUpdated
+        expr: |
+          absent(pocketadvisor_exchange_rate_last_success_timestamp_seconds{job="pocketadvisor-api"})
+          and on()
+          (up{job="pocketadvisor-api"} == 1)
+        for: 30m
+        labels:
+          severity: warning
+          slo: freshness
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: The exchange rate worker has not had a successful update since the API started.
+          description: The API is scraped, but it has reported no successful exchange rate update for 30 minutes after its start.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorexchangeratesneverupdated
+
+      # The SLIs are only as good as the scrape: without it they have no value, and no SLO alert can fire.
+      - alert: PocketAdvisorApiScrapeFailing
+        expr: up{job="pocketadvisor-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: Prometheus cannot scrape the metrics of the API.
+          description: The last scrapes of the API failed. Either the API is down or the metrics path to it is broken; the SLIs have no data meanwhile.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapiscrapefailing
+
+      - alert: PocketAdvisorApiTargetMissing
+        expr: absent(up{job="pocketadvisor-api"})
+        for: 5m
+        labels:
+          severity: critical
+          owner: pocketadvisor-maintainer
+        annotations:
+          summary: Prometheus has no scrape target for the API.
+          description: The pocketadvisor-api job has no target at all, so its absence is not even reported as a failed scrape. The configuration or the service discovery changed.
+          runbook_url: https://github.com/CodeCameleon/PocketAdvisor/blob/main/Documentation/OBSERVABILITY.md#pocketadvisorapitargetmissing
