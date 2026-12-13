@@ -55,7 +55,17 @@
             "development": {
               "optimization": false,
               "extractLicenses": false,
-              "sourceMap": true
+              "sourceMap": true,
+              "assets": [
+                {
+                  "glob": "**/*",
+                  "input": "public"
+                },
+                {
+                  "glob": "config.js",
+                  "input": "src/runtime-config"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
