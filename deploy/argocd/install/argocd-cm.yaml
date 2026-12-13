@@ -8,7 +8,7 @@ data:
   # app.kubernetes.io/instance label. The chart sets that label itself (it is part of the
   # immutable selectors), and the Applications render the chart with the release name
   # "pocketadvisor", not with their own name, so label tracking would overwrite it.
-  # It is the default since Argo CD 3.0, it is written here so an upgrade cannot change it.
+  # It is the default since Argo CD 3.0. It is written here so an upgrade cannot change it.
   application.resourceTrackingMethod: annotation
 
   # The cluster runs on a developer machine, so GitHub cannot call a webhook: Argo CD polls

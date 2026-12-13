@@ -17,9 +17,10 @@ name: release
 # Before it proposes anything, it checks that both digests carry a build provenance attestation
 # that ci.yml of this repository signed, on a GitHub-hosted runner, for that commit of main.
 #
-# A pull request opened with the workflow's own token starts no workflow run, so the workflow
-# starts CI on the release branch itself (workflow_dispatch), which reports the required
-# checks of the pull request.
+# Repository setting this needs: Settings > Actions > General > Workflow permissions >
+# "Allow GitHub Actions to create and approve pull requests". A pull request opened with the
+# workflow's own token starts no workflow run, so the workflow starts CI on the release branch
+# itself (workflow_dispatch), which reports the required checks of the pull request.
 on:
   workflow_run:
     workflows: [ci]
