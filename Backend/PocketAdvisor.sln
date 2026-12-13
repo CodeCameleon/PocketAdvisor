@@ -39,6 +39,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Workflows", "Workflows", "{
 	ProjectSection(SolutionItems) = preProject
 		..\.github\workflows\ci.yml = ..\.github\workflows\ci.yml
 		..\.github\workflows\release.yml = ..\.github\workflows\release.yml
+		..\.github\workflows\security-rescan.yml = ..\.github\workflows\security-rescan.yml
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC34AA-FEA2-4F2F-9CCE-E4CE6C703F19}"
@@ -50,6 +51,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\load-candidate-images.sh = ..\.github\scripts\load-candidate-images.sh
 		..\.github\scripts\check_observability.py = ..\.github\scripts\check_observability.py
 		..\.github\scripts\test_check_observability.py = ..\.github\scripts\test_check_observability.py
+		..\.github\scripts\rotation-drill.sh = ..\.github\scripts\rotation-drill.sh
+		..\.github\scripts\scan-history-secrets.sh = ..\.github\scripts\scan-history-secrets.sh
+		..\.github\scripts\test-history-scan.sh = ..\.github\scripts\test-history-scan.sh
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"
