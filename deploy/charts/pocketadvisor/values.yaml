@@ -132,3 +132,11 @@ rollout:
   progressDeadlineSeconds: 300
   # How many old ReplicaSets are kept for kubectl rollout undo.
   revisionHistoryLimit: 5
+  # Connection draining. A pod that is being replaced keeps serving for drainSeconds (preStop
+  # sleep), because the Service endpoints and kube-proxy rules only stop sending it traffic
+  # a moment after the termination starts. Without it, requests that still reach the old pod
+  # during a release or rollback hang or are refused.
+  drainSeconds: 5
+  # The time a pod gets in total to stop: the drain plus the graceful shutdown of the process
+  # (ASP.NET Core and nginx finish the requests in flight). Must be greater than drainSeconds.
+  terminationGracePeriodSeconds: 30

@@ -29,6 +29,7 @@ spec:
     spec:
       # The API never calls the Kubernetes API, so it gets no service account token.
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ include "pocketadvisor.terminationGracePeriodSeconds" . }}
       {{- include "pocketadvisor.imagePullSecrets" . | nindent 6 }}
       securityContext:
         # The app user of the aspnet base image.
@@ -100,6 +101,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
+          {{- include "pocketadvisor.drainLifecycle" . | nindent 10 }}
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
       volumes:

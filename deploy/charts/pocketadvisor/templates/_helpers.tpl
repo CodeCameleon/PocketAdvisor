@@ -104,3 +104,28 @@ imagePullSecrets:
   {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+The termination grace period of the app pods. It must leave time for the process to shut
+down after the drain, so a value not greater than rollout.drainSeconds is rejected.
+*/}}
+{{- define "pocketadvisor.terminationGracePeriodSeconds" -}}
+{{- $grace := int .Values.rollout.terminationGracePeriodSeconds -}}
+{{- if le $grace (int .Values.rollout.drainSeconds) -}}
+{{- fail "rollout.terminationGracePeriodSeconds must be greater than rollout.drainSeconds" -}}
+{{- end -}}
+{{- $grace -}}
+{{- end -}}
+
+{{/*
+The preStop hook that keeps a terminating app pod serving until the Service stops routing to
+it. The native sleep action needs no shell, so it also works in the API image.
+*/}}
+{{- define "pocketadvisor.drainLifecycle" -}}
+{{- if gt (int .Values.rollout.drainSeconds) 0 -}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: {{ int .Values.rollout.drainSeconds }}
+{{- end -}}
+{{- end -}}

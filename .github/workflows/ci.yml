@@ -239,7 +239,8 @@ jobs:
         run: |
           values=deploy/environments/dev/values.yaml
           for invalid in api.replicas=2 api.publicUrl=http://localhost:5300/ api.environment=Test \
-                         api.image.digest=sha256:123 web.service.nodePort=8080; do
+                         api.image.digest=sha256:123 web.service.nodePort=8080 \
+                         rollout.drainSeconds=30 rollout.drainSeconds=-1; do
             if helm lint "${CHART}" --values "${values}" --set "${invalid}" > /dev/null 2>&1; then
               echo "helm lint accepted the invalid value ${invalid}." >&2
               exit 1
