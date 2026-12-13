@@ -47,6 +47,11 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            # Only /metrics in the Prometheus format (Telemetry:MetricsPort). No Service publishes it:
+            # a Prometheus in the cluster scrapes the pod directly, the users never reach it.
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
           env:
             - name: ASPNETCORE_ENVIRONMENT
               value: {{ .Values.api.environment | quote }}

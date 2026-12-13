@@ -44,3 +44,21 @@ require_tools() {
 base64_one_line() {
   base64 "$@" | tr -d '\n'
 }
+
+# SHA-256 of a file in the format of sha256sum ("<digest>  <name>"), on Linux, macOS and Git Bash.
+sha256_file() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1"
+  else
+    shasum -a 256 "$1"
+  fi
+}
+
+# Checks the files listed in a file that sha256_file wrote. Fails on any mismatch.
+sha256_check() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum --check --strict "$1"
+  else
+    shasum -a 256 --check "$1"
+  fi
+}

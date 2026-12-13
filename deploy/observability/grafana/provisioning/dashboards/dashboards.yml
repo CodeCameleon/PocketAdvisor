@@ -1,0 +1,13 @@
+# The dashboards of Grafana, provisioned from deploy/observability/grafana/dashboards. They are
+# code: a change is made in the JSON file and reviewed like any other change, the UI cannot save them.
+apiVersion: 1
+
+providers:
+  - name: pocketadvisor
+    folder: PocketAdvisor
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

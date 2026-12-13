@@ -1,10 +1,12 @@
 name: ci
 
 # The pipeline: static checks, the backend and frontend unit tests, Dockerfile lint, Helm chart
-# checks, a single build of the images, and then, on exactly those images, the security scan, the
-# integration tests, which start the API image with its database and test it over HTTP, a
-# deployment into a Kind cluster with the Helm chart, and the same deployment reconciled by
-# Argo CD from this commit (see README sections 5, 6 and 7).
+# checks, OpenTofu checks, observability configuration checks, a single build of the images, and then,
+# on exactly those images, the security scan, the integration tests, which start the
+# API image with its database and test it over HTTP, a deployment into a Kind cluster
+# with the Helm chart, and the same deployment reconciled by Argo CD from this
+# commit. Next to the build, the OpenTofu configuration provisions the local platform
+# from scratch (see README sections 5, 6, 7 and 9).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
@@ -187,12 +189,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history of every branch, for the history scan below.
+          fetch-depth: 0
       - name: Install Trivy
         run: bash .github/scripts/install-trivy.sh
       # Scans the checked-out files of this commit (not the Git history). Trivy masks
       # the matched values in its output, so the log does not repeat a found secret.
       - name: Scan the source for secrets
         run: trivy fs --scanners secret --exit-code 1 --format table .
+      # Every file version that any commit of any fetched branch ever contained, scanned with the
+      # same Trivy rules. A secret that was committed and deleted again is not in the files above,
+      # but it is in every clone. Exit code 1: a secret was found, 2: the scan could not be done
+      # (for example a shallow clone). Both fail the job (README section 5.4).
+      - name: Scan the Git history for secrets
+        run: bash .github/scripts/scan-history-secrets.sh
+      # Negative control: a key that is committed and deleted again is invisible to the scan of the
+      # files and must be found by the history scan, and a clean history must pass.
+      - name: Check the history scan with a deleted key
+        run: bash .github/scripts/test-history-scan.sh
 
   chart-lint:
     name: Helm chart checks
@@ -269,13 +283,92 @@ jobs:
       - name: Test the gate with synthetic reports
         run: python -m unittest discover --start-directory .github/scripts --pattern 'test_*.py' --verbose
 
+  observability-config:
+    name: Observability config checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tools run from the same images, at the same versions, as the stack in docker-compose.yml
+      # (README section 8.4), so the configuration is checked by the version that will read it.
+      - name: Read the image versions from docker-compose.yml
+        run: |
+          for service in prometheus loki alloy; do
+            image="$(yq ".services.${service}.image" docker-compose.yml)"
+            [ -n "${image}" ] && [ "${image}" != "null" ] || { echo "docker-compose.yml has no ${service} image." >&2; exit 1; }
+            echo "${service^^}_IMAGE=${image}" >> "${GITHUB_ENV}"
+          done
+      # The configuration and the rule files, with the paths they have in the container.
+      - name: Check the Prometheus configuration and rules
+        run: >-
+          docker run --rm --entrypoint promtool
+          --volume "${PWD}/deploy/observability/prometheus:/etc/prometheus:ro"
+          "${PROMETHEUS_IMAGE}" check config /etc/prometheus/prometheus.yml
+      # The SLI recording rules and the alerts against synthetic series: a missing 5xx series, no
+      # traffic, a counter reset, too little traffic to page, each burn rate, a stale worker, a failing
+      # scrape. A PromQL expression that only looks right fails here.
+      - name: Test the rules with synthetic series
+        run: >-
+          docker run --rm --entrypoint promtool
+          --volume "${PWD}/deploy/observability/prometheus:/etc/prometheus:ro"
+          "${PROMETHEUS_IMAGE}" test rules /etc/prometheus/tests/pocketadvisor.test.yml
+      - name: Check the Loki configuration
+        run: >-
+          docker run --rm
+          --volume "${PWD}/deploy/observability/loki/loki.yml:/etc/loki/loki.yml:ro"
+          "${LOKI_IMAGE}" -config.file=/etc/loki/loki.yml -verify-config
+      - name: Check the Alloy configuration
+        run: >-
+          docker run --rm
+          --volume "${PWD}/deploy/observability/alloy/config.alloy:/etc/alloy/config.alloy:ro"
+          "${ALLOY_IMAGE}" fmt /etc/alloy/config.alloy > /dev/null
+      # The dashboards are valid JSON, use only the provisioned data sources, and every recording rule
+      # they query exists. Every runbook link of an alert points to a section of the documentation.
+      - name: Check the dashboards against the rules and the runbooks
+        run: python3 .github/scripts/check_observability.py
+
+  opentofu-static:
+    name: OpenTofu checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # validate evaluates the encryption block, which needs a passphrase. This one never encrypts
+      # anything: the job creates no state and no plan.
+      TF_VAR_state_passphrase: validate-only-not-a-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      # The canonical formatting, checked without changing a file.
+      - name: Check the formatting
+        run: tofu fmt -check -recursive -diff deploy/opentofu
+      # Each stack with exactly the providers of its committed lock file (-lockfile=readonly fails
+      # on a missing or different one): references, types and arguments against the provider schemas.
+      # It does not reach a cluster: what a plan would do is checked by the opentofu job.
+      - name: Validate both stacks
+        run: |
+          for stack in deploy/opentofu/cluster deploy/opentofu/platform; do
+            echo "== ${stack}"
+            tofu -chdir="${stack}" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="${stack}" validate
+          done
+      - name: Install Trivy
+        run: bash .github/scripts/install-trivy.sh
+      # The same misconfiguration scan as the chart's. Findings of HIGH or CRITICAL severity fail the job.
+      - name: Scan the configurations for misconfigurations
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 --format table deploy/opentofu
+
   # ---------------------------------------------------------------------------
   # Stage 2: build each image once. Every later job uses these exact archives.
   # ---------------------------------------------------------------------------
 
   build:
     name: Build images
-    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests]
+    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests, observability-config, opentofu-static]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The expected identity of each archive travels as job outputs, not inside the artifact.
@@ -475,8 +568,10 @@ jobs:
       EXPECTED_SHA256: ${{ needs.build.outputs.api_sha256 }}
       # docker-compose.yml tags the API image with APP_VERSION, so this selects the loaded archive.
       APP_VERSION: ${{ github.sha }}
-      # Every docker compose command of the job uses the repository's file and the test override.
+      # Every docker compose command of the job uses the repository's file and the test override,
+      # with the observability stack, which collects the metrics and the logs of the test run.
       COMPOSE_FILE: docker-compose.yml:.github/integration-tests/compose.yml
+      COMPOSE_PROFILES: observability
       # One Compose project per run attempt, so the clean-up only touches what this job started.
       COMPOSE_PROJECT_NAME: pocketadvisor-tests-${{ github.run_id }}-${{ github.run_attempt }}
       # The throwaway database of this job. Only this job's containers use these values.
@@ -485,6 +580,7 @@ jobs:
       POSTGRES_PASSWORD: ci-only-throwaway
       POSTGRES_PORT: '5432'
       API_PORT: '5078'
+      API_METRICS_PORT: '9464'
       RESEND_STUB_PORT: '8025'
       # The configuration of a deployment: no Swagger, no seed data, no exception details.
       ASPNETCORE_ENVIRONMENT: Production
@@ -494,6 +590,7 @@ jobs:
       POCKETADVISOR_TEST_RATE_LIMIT_WINDOW_SECONDS: '10'
       # Where the tests, running on the runner host, reach the published ports of the containers.
       POCKETADVISOR_TEST_API_URL: http://127.0.0.1:5078/
+      POCKETADVISOR_TEST_METRICS_URL: http://127.0.0.1:9464/
       POCKETADVISOR_TEST_EMAIL_STUB_URL: http://127.0.0.1:8025/
       POCKETADVISOR_TEST_DB_HOST: 127.0.0.1
       POCKETADVISOR_TEST_DB_PORT: '5432'
@@ -564,13 +661,16 @@ jobs:
           chmod 0644 "${store_dir}/secrets.bin" "${store_dir}/secrets.key"
           echo "POCKETADVISOR_TEST_SECURE_STORE=${store_dir}/secrets.bin" >> "${GITHUB_ENV}"
           echo "POCKETADVISOR_TEST_SECURE_KEY=${store_dir}/secrets.key" >> "${GITHUB_ENV}"
-      # The database and stub images are pulled explicitly, then --pull never and --no-build
-      # make sure the API runs the loaded image and nothing is built or downloaded in its place.
-      # --wait returns once the database, the stubs and the API report healthy (the readiness check).
-      - name: Start the database, the stubs and the API
+      # The database, stub and observability images are pulled explicitly, then --pull never and
+      # --no-build make sure the API runs the loaded image and nothing is built or downloaded in its
+      # place. --wait returns once the database, the stubs, the API (its readiness check), Prometheus
+      # and Grafana report healthy. The observability stack runs during the tests, so it collects
+      # their metrics and logs, which the step after the tests checks.
+      - name: Start the database, the stubs, the API and the observability stack
         run: |
-          docker compose pull db resend-stub exchange-rate-stub
-          docker compose up --detach --no-build --pull never --wait --wait-timeout 180 api
+          docker compose pull db resend-stub exchange-rate-stub prometheus loki alloy grafana
+          docker compose up --detach --no-build --pull never --wait --wait-timeout 180 \
+            api prometheus loki alloy grafana
       # The smoke test: a quick check that the delivered image is the one that runs and that it
       # answers from outside its container. If it fails, the full suite is not started.
       - name: Smoke test
@@ -596,6 +696,55 @@ jobs:
           --logger "trx;LogFileName=integration-tests.trx"
           --results-directory TestResults
           -- RunConfiguration.TreatNoTestsAsError=true
+      # The data path of section 8 on the image under test: Prometheus scrapes the API and its SLI
+      # rules have values, Loki has the structured request log of the API, and Grafana provisioned
+      # the dashboards. Each check waits a while, because a scrape, a rule evaluation and a log
+      # shipment take a few seconds each.
+      - name: Check the telemetry of the test run
+        run: |
+          wait_until() {
+            local description="$1"; shift
+            for _ in $(seq 1 40); do
+              if "$@" > /dev/null 2>&1; then echo "OK: ${description}"; return 0; fi
+              sleep 3
+            done
+            echo "Timed out: ${description}" >&2
+            return 1
+          }
+          prometheus_has() {
+            curl --fail --silent --max-time 10 --get http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$1" \
+              | jq --exit-status '.data.result | length > 0'
+          }
+          loki_has() {
+            curl --fail --silent --max-time 10 --get http://127.0.0.1:3100/loki/api/v1/query_range \
+              --data-urlencode "query=$1" --data-urlencode "since=1h" --data-urlencode "limit=5" \
+              | jq --exit-status '.data.result | length > 0'
+          }
+
+          # Eligible traffic right before the checks, so the 5-minute SLIs have a value.
+          for _ in $(seq 1 20); do
+            curl --silent --output /dev/null --max-time 10 "${POCKETADVISOR_TEST_API_URL}api/accounts"
+          done
+
+          wait_until "Prometheus scrapes the API" prometheus_has 'up{job="pocketadvisor-api"} == 1'
+          wait_until "the traffic SLI has a value" prometheus_has 'pocketadvisor:http_requests:rate5m > 0'
+          wait_until "the availability SLI has a value" prometheus_has 'pocketadvisor:sli_availability_errors:ratio_rate5m'
+          wait_until "the latency SLI has a value" prometheus_has 'pocketadvisor:sli_latency_slow:ratio_rate5m'
+          wait_until "the exchange rate freshness has a value" prometheus_has 'pocketadvisor:exchange_rates:age_seconds'
+
+          unhealthy="$(curl --fail --silent --max-time 10 http://127.0.0.1:9090/api/v1/rules \
+            | jq '[.data.groups[].rules[] | select(.health != "ok") | {name, lastError}]')"
+          [ "${unhealthy}" = "[]" ] || { echo "Rules that failed to evaluate: ${unhealthy}" >&2; exit 1; }
+          echo "OK: every rule evaluates"
+
+          wait_until "Loki has the request log of the API" loki_has \
+            '{service="api", level="Information"} | json | Category="PocketAdvisor.WebApplication.Middlewares.RequestLoggingMiddleware"'
+
+          dashboards="$(curl --fail --silent --max-time 10 'http://127.0.0.1:3000/api/search?type=dash-db' | jq --compact-output '[.[].uid] | sort')"
+          [ "${dashboards}" = '["pocketadvisor-overview","pocketadvisor-slo"]' ] \
+            || { echo "Grafana provisioned ${dashboards}." >&2; exit 1; }
+          echo "OK: Grafana provisioned ${dashboards}"
+
       # The container logs are what explains a failed test, so they are kept with the results.
       # Saving them does not change the result of the tests.
       - name: Save the container logs
@@ -630,7 +779,7 @@ jobs:
     name: Kind deployment
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # What the build job reported through its outputs (not read from the artifact).
       EXPECTED_API_IMAGE_ID: ${{ needs.build.outputs.api_image_id }}
@@ -710,14 +859,42 @@ jobs:
           [ "$(login http://localhost:5300)" = "201" ] || { echo "The demo login failed in dev." >&2; exit 1; }
           [ "$(login http://127.0.0.1:5301)" != "201" ] || { echo "staging has the demo data." >&2; exit 1; }
           echo "The demo login works in dev and is rejected in staging."
+      # The pinned k6 release, checked against the SHA-256 recorded in the script.
+      - name: Install k6
+        run: bash .github/scripts/install-k6.sh
+      # The reference measurement (README section 10.1): the read path of dev at 10 iterations/s
+      # (20 requests/s) for one minute, from the runner through the port mapping, gated by the SLOs.
+      - name: Baseline load test
+        env:
+          RESULTS_DIR: load-results
+        run: |
+          status=0
+          bash deploy/scripts/load-test.sh dev baseline || status=$?
+          cat load-results/dev-baseline.md >> "${GITHUB_STEP_SUMMARY}" || true
+          exit "${status}"
       # Version switching and rollback on dev. The same image under a second tag stands in for
       # the next version: the new tag changes the pod template, so it is a real rolling update.
+      #
+      # Both happen under load: the durable control of the rollout incident
+      # (Documentation/postmortems/2026-12-13-rollback-requests-hang.md). k6 runs in the background
+      # for a fixed time that covers the switch and the rollback, with the SLO thresholds, so a
+      # request that fails or hangs on a pod being replaced fails this step.
       - name: Switch dev to another version, then roll it back
+        env:
+          RESULTS_DIR: load-results
+          RELEASE_LOAD_SECONDS: 120
         run: |
           next="${APP_VERSION}-next"
           docker image tag "pocketadvisor-api:${APP_VERSION}" "pocketadvisor-api:${next}"
           docker image tag "pocketadvisor-web:${APP_VERSION}" "pocketadvisor-web:${next}"
           bash deploy/scripts/load-images.sh "${next}"
+
+          load_log="${RUNNER_TEMP}/load-release.log"
+          load_started="$(date +%s)"
+          DURATION="${RELEASE_LOAD_SECONDS}s" bash deploy/scripts/load-test.sh dev release > "${load_log}" 2>&1 &
+          load_pid=$!
+          # Steady load before the first pod is replaced.
+          sleep 15
 
           running_image() {
             kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev get deployment "pocketadvisor-$1" \
@@ -753,6 +930,68 @@ jobs:
           expect_version "${APP_VERSION}"
           helm test pocketadvisor --kube-context "${KUBE_CONTEXT}" -n pocketadvisor-dev --logs
           helm history pocketadvisor --kube-context "${KUBE_CONTEXT}" -n pocketadvisor-dev
+
+          # The measurement only counts if it covered the whole switch and rollback.
+          covered="$(( $(date +%s) - load_started ))"
+          if [ "${covered}" -ge "${RELEASE_LOAD_SECONDS}" ]; then
+            echo "The load test ended before the rollback was finished (${covered} s). Raise RELEASE_LOAD_SECONDS." >&2
+            exit 1
+          fi
+          load_status=0
+          wait "${load_pid}" || load_status=$?
+          cat "${load_log}"
+          cat load-results/dev-release.md >> "${GITHUB_STEP_SUMMARY}" || true
+          if [ "${load_status}" -ne 0 ]; then
+            echo "Requests failed or were too slow during the release or the rollback (k6 exit code ${load_status})." >&2
+            exit 1
+          fi
+          echo "The switch and the rollback finished ${covered} s into the load test, without missing an SLO threshold."
+      # Failure injection (README section 10.1): the database pod is deleted while dev is under
+      # load. Errors are expected, so the experiment profile measures them instead of failing the
+      # job. What has to hold is the recovery: the same baseline as before the injection must pass.
+      - name: Lose the database pod under load, then check the recovery
+        env:
+          RESULTS_DIR: load-results
+        run: |
+          kubectl_dev() { kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev "$@"; }
+          load_log="${RUNNER_TEMP}/load-experiment.log"
+          DURATION=120s bash deploy/scripts/load-test.sh dev experiment > "${load_log}" 2>&1 &
+          load_pid=$!
+          sleep 20
+
+          injected="$(date +%s)"
+          kubectl_dev delete pod pocketadvisor-db-0 --wait=true
+          kubectl_dev rollout status statefulset/pocketadvisor-db --timeout 180s
+          kubectl_dev wait pod/pocketadvisor-db-0 --for=condition=Ready --timeout=180s
+          database_ready="$(date +%s)"
+          healthy=""
+          for _ in $(seq 1 60); do
+            if [ "$(curl --silent --max-time 5 http://localhost:5300/health || true)" = "Healthy" ]; then
+              healthy="$(date +%s)"
+              break
+            fi
+            sleep 1
+          done
+          [ -n "${healthy}" ] || { echo "dev did not report Healthy within 60 s after the database was ready." >&2; exit 1; }
+
+          # Without thresholds k6 only fails if it could not run at all (for example the login).
+          load_status=0
+          wait "${load_pid}" || load_status=$?
+          cat "${load_log}"
+          [ "${load_status}" -eq 0 ] || { echo "The experiment run itself failed (k6 exit code ${load_status})." >&2; exit 1; }
+          {
+            cat load-results/dev-experiment.md
+            echo "| Event | Seconds after the pod was deleted |"
+            echo "|---|---|"
+            echo "| Database pod ready again | $((database_ready - injected)) |"
+            echo "| API reports Healthy from outside | $((healthy - injected)) |"
+            echo
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          status=0
+          RESULTS_SUFFIX=recovery bash deploy/scripts/load-test.sh dev baseline || status=$?
+          cat load-results/dev-baseline-recovery.md >> "${GITHUB_STEP_SUMMARY}" || true
+          [ "${status}" -eq 0 ] || { echo "After the database came back, dev does not meet the baseline again." >&2; exit 1; }
       # Recovery: a lost database pod comes back with its data, because the data is on the
       # persistent volume, and the API becomes ready again without a restart of its own.
       # A lost API pod is replaced by the Deployment.
@@ -789,6 +1028,27 @@ jobs:
           kubectl_dev rollout status deployment/pocketadvisor-api --timeout 180s
           wait_healthy
           echo "The API pod was replaced and dev reports Healthy."
+      # Backup and restore (README section 10.2): a backup of dev is taken, the database volume is
+      # deleted, the environment is reinstalled on a new empty volume, and the backup is restored.
+      # The data written before the backup must be back and the data written after it must not.
+      - name: Back up dev, lose its database volume, restore it
+        run: bash .github/scripts/backup-restore-drill.sh
+      # Secret rotation: the token secrets of dev are replaced and the API restarted. The token of a
+      # login before the rotation must then be rejected (401) and a new login accepted (200), both
+      # on the same request, so neither result alone can pass by accident (README section 5.9).
+      - name: Rotate the token secrets of dev
+        env:
+          POSTGRES_PASSWORD: ci-dev-throwaway
+        run: bash .github/scripts/rotation-drill.sh
+      # The load test summaries, for comparing runs (README section 10.1).
+      - name: Keep the load test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-test-results-${{ github.sha }}-${{ github.run_attempt }}
+          path: load-results/
+          retention-days: 30
+          if-no-files-found: warn
       # What explains a failed deployment: the objects, their events and the logs.
       - name: Collect diagnostics
         if: ${{ failure() }}
@@ -816,8 +1076,10 @@ jobs:
       EXPECTED_WEB_SHA256: ${{ needs.build.outputs.web_sha256 }}
       APP_VERSION: ${{ github.sha }}
       KUBE_CONTEXT: kind-pocketadvisor
-      GENERATE_SECURE_STORE: '1'
       POSTGRES_USER: pocketadvisor_ci
+      # The root Application follows main, and this job tests the commit: it creates its own
+      # Applications below instead.
+      TF_VAR_bootstrap_root_application: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -841,13 +1103,16 @@ jobs:
           wait: 120s
       - name: Load the images into the cluster
         run: bash deploy/scripts/load-images.sh "${APP_VERSION}"
-      - name: Create the Secrets of dev and staging
-        run: |
-          POSTGRES_PASSWORD=ci-dev-throwaway bash deploy/scripts/create-secrets.sh dev
-          POSTGRES_PASSWORD=ci-staging-throwaway bash deploy/scripts/create-secrets.sh staging
-      # The pinned release, checked against its SHA-256, with the settings of deploy/argocd/install.
-      - name: Install Argo CD
-        run: bash deploy/scripts/install-argocd.sh
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      # Throwaway credentials and stores per environment, and the passphrase of this run's state.
+      - name: Prepare the inputs of the platform stack
+        run: bash .github/scripts/opentofu-ci-inputs.sh
+      # The namespaces, the Secrets and the pinned Argo CD release (its manifest checked against the
+      # reviewed SHA-256), with the platform stack: the same configuration a developer applies
+      # (README section 9). The plan is saved, its actions are printed, and exactly it is applied.
+      - name: Install Argo CD and the Secrets (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/platform
       # The project and the Applications of deploy/argocd/apps, with two CI changes, printed
       # below: Argo CD renders this commit instead of main (it fetches the commit from GitHub,
       # the merge commit of a pull request too), and the candidate images loaded into the node
@@ -935,6 +1200,10 @@ jobs:
             echo "The pocketadvisor project allows Argo CD to manage Secrets." >&2
             exit 1
           fi
+      # After the syncs, the self-heal test and everything Argo CD wrote into the cluster, the
+      # platform stack still plans no change: OpenTofu and Argo CD do not manage the same objects.
+      - name: No OpenTofu changes after the syncs
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/platform
       - name: Collect diagnostics
         if: ${{ failure() }}
         run: |
@@ -954,15 +1223,128 @@ jobs:
           done
 
   # ---------------------------------------------------------------------------
+  # The local platform, provisioned from scratch with OpenTofu on a clean runner, exactly as on a
+  # developer machine (README section 9): the Kind cluster, then Argo CD, the Secrets and the root
+  # Application. It needs no image of this run, so it runs next to the build.
+  # ---------------------------------------------------------------------------
+
+  opentofu:
+    name: OpenTofu provisioning
+    needs: opentofu-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUBE_CONTEXT: kind-pocketadvisor
+      POSTGRES_USER: pocketadvisor_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The throwaway stores are created with a file-based C# program.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      - name: Prepare the inputs of the platform stack
+        run: bash .github/scripts/opentofu-ci-inputs.sh
+      # Negative control: a field of cluster.yaml that the configuration does not translate must fail
+      # the plan instead of being dropped, otherwise the cluster would silently differ from the file.
+      - name: An untranslated cluster.yaml field is rejected
+        run: |
+          config="${RUNNER_TEMP}/cluster-with-networking.yaml"
+          log="${RUNNER_TEMP}/negative-plan.log"
+          cp deploy/kind/cluster.yaml "${config}"
+          printf 'networking:\n  disableDefaultCNI: true\n' >> "${config}"
+          tofu -chdir=deploy/opentofu/cluster init -input=false -lockfile=readonly > /dev/null
+          if tofu -chdir=deploy/opentofu/cluster plan -input=false -no-color -var "kind_config_file=${config}" > "${log}" 2>&1; then
+            cat "${log}"
+            echo "The plan accepted a cluster.yaml field it does not translate." >&2
+            exit 1
+          fi
+          # The message may be wrapped, so it is compared on one line.
+          if ! tr '\n' ' ' < "${log}" | tr -s ' ' | grep --quiet "does not translate: networking"; then
+            cat "${log}"
+            echo "The plan failed, but not because of the untranslated field." >&2
+            exit 1
+          fi
+          echo "Rejected as expected: networking"
+      - name: Create the cluster (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/cluster
+      # The cluster that exists, compared with the file it was declared in: the Kubernetes version of
+      # the pinned node image, and every port mapping on the loopback address it names.
+      - name: Check the cluster against cluster.yaml
+        run: |
+          kubectl --context "${KUBE_CONTEXT}" wait --for=condition=Ready node --all --timeout 120s
+          kubectl --context "${KUBE_CONTEXT}" get nodes --output wide
+          image="$(yq '.nodes[0].image' deploy/kind/cluster.yaml)"
+          expected_version="$(sed -E 's/^[^:]+:(v[0-9.]+)@.*$/\1/' <<< "${image}")"
+          version="$(kubectl --context "${KUBE_CONTEXT}" get nodes --output jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')"
+          [ "${version}" = "${expected_version}" ] \
+            || { echo "The node runs Kubernetes ${version}, cluster.yaml pins ${expected_version}." >&2; exit 1; }
+          ports="$(docker port pocketadvisor-control-plane)"
+          echo "${ports}"
+          count="$(yq '.nodes[0].extraPortMappings | length' deploy/kind/cluster.yaml)"
+          for index in $(seq 0 $((count - 1))); do
+            mapping=".nodes[0].extraPortMappings[${index}]"
+            expected="$(yq "${mapping}.containerPort" deploy/kind/cluster.yaml)/tcp -> $(yq "${mapping}.listenAddress" deploy/kind/cluster.yaml):$(yq "${mapping}.hostPort" deploy/kind/cluster.yaml)"
+            grep --quiet --line-regexp --fixed-strings "${expected}" <<< "${ports}" \
+              || { echo "Missing port mapping: ${expected}" >&2; exit 1; }
+          done
+          echo "The node runs ${version} and publishes the ${count} port mappings of cluster.yaml."
+      - name: No changes in a second plan of the cluster
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/cluster
+      - name: Provision the platform (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/platform
+      # The apply only shows that the objects exist. The root Application Synced and Healthy, after a
+      # successful sync, shows that Argo CD runs, reached the repository and took over deploy/argocd/apps
+      # of main. The environments are not waited for: they run the published images of main, which is
+      # not what this run tests (the argocd job deploys this commit's images).
+      - name: Wait for the root Application
+        run: bash deploy/scripts/wait-for-app.sh pocketadvisor-root "" 300
+      - name: No changes in a second plan of the platform
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/platform
+      # Drift: a Secret deleted by hand, outside OpenTofu. The next plan must find exactly that object
+      # and nothing else, and applying it must bring the cluster back to what the configuration says.
+      - name: Detect and correct drift
+        run: |
+          stack=deploy/opentofu/platform
+          kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev delete secret pocketadvisor-database
+          plan_rc=0
+          tofu -chdir="${stack}" plan -input=false -no-color -detailed-exitcode -out=drift.tfplan || plan_rc=$?
+          [ "${plan_rc}" = 2 ] || { echo "Expected a plan with changes (exit code 2), got ${plan_rc}." >&2; exit 1; }
+          changes="$(tofu -chdir="${stack}" show -json drift.tfplan \
+            | jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | "\(.change.actions | join(",")) \(.address)"')"
+          echo "${changes}"
+          [ "${changes}" = 'create kubernetes_secret_v1.database["dev"]' ] \
+            || { echo "The plan does not change exactly the deleted Secret." >&2; exit 1; }
+          tofu -chdir="${stack}" apply -input=false drift.tfplan
+          kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev get secret pocketadvisor-database
+          bash .github/scripts/opentofu-no-changes.sh "${stack}"
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          for stack in deploy/opentofu/cluster deploy/opentofu/platform; do
+            echo "::group::${stack} state"
+            tofu -chdir="${stack}" state list || true
+            echo "::endgroup::"
+          done
+          echo "::group::Cluster"
+          kubectl --context "${KUBE_CONTEXT}" get nodes,namespaces --output wide || true
+          kubectl --context "${KUBE_CONTEXT}" -n argocd get pods,applications --output wide || true
+          kubectl --context "${KUBE_CONTEXT}" -n argocd logs statefulset/argocd-application-controller --tail 200 || true
+          echo "::endgroup::"
+
+  # ---------------------------------------------------------------------------
   # Stage 4: publish. Only a push to main, and only after the image scan, the security gate,
-  # the integration tests, the Kind deployment and the Argo CD sync passed. The exact scanned
+  # the integration tests, the Kind deployment, the Argo CD sync and the OpenTofu provisioning passed. The exact scanned
   # archive is pushed to GitHub Container Registry by digest, and its build provenance and SBOM
   # are attested (signed) for that digest. The release workflow (release.yml) takes it from there.
   # ---------------------------------------------------------------------------
 
   publish:
     name: Publish (${{ matrix.image }})
-    needs: [build, image-scan, integration-tests, kind-deploy, argocd]
+    needs: [build, image-scan, integration-tests, kind-deploy, argocd, opentofu]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

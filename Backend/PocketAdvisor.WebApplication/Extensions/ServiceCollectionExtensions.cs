@@ -186,7 +186,12 @@ public static class ServiceCollectionExtensions
 
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out TimeSpan retryAfter))
         {
-            httpContext.Response.Headers.RetryAfter = ((int)retryAfter.TotalSeconds).ToString(
+            // Retry-After is a whole number of seconds. Rounding down would turn a wait of less than a
+            // second into "0", which tells the client to retry at once and be rejected again, so the
+            // value is rounded up and is at least one second.
+            int retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+
+            httpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(
                 CultureInfo.InvariantCulture
             );
         }

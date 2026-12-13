@@ -17,6 +17,11 @@ internal static class TestSettings
     private const string ApiUrlVariable = "POCKETADVISOR_TEST_API_URL";
 
     /// <summary>
+    /// The base URL of the metrics port of the API under test.
+    /// </summary>
+    private const string MetricsUrlVariable = "POCKETADVISOR_TEST_METRICS_URL";
+
+    /// <summary>
     /// The base URL of the Resend stub that records the emails of the API.
     /// </summary>
     private const string EmailStubUrlVariable = "POCKETADVISOR_TEST_EMAIL_STUB_URL";
@@ -64,6 +69,11 @@ internal static class TestSettings
     /// The base URL of the API under test.
     /// </summary>
     public static Uri ApiUrl => GetUrl(ApiUrlVariable, "http://127.0.0.1:5078/");
+
+    /// <summary>
+    /// The base URL of the metrics port of the API under test.
+    /// </summary>
+    public static Uri MetricsUrl => GetUrl(MetricsUrlVariable, "http://127.0.0.1:9464/");
 
     /// <summary>
     /// The base URL of the Resend stub.

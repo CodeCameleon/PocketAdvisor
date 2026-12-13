@@ -1,3 +1,5 @@
+# The namespace of Argo CD, applied by deploy/opentofu/platform/argocd.tf before the upstream
+# manifest, whose namespaced objects all go into it.
 apiVersion: v1
 kind: Namespace
 metadata:

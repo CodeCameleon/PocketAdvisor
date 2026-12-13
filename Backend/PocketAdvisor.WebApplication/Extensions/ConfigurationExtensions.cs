@@ -96,6 +96,11 @@ public static class ConfigurationExtensions
     private const string KeyFilePath = "KeyFilePath";
 
     /// <summary>
+    /// The name of the port that serves the metrics in the configuration.
+    /// </summary>
+    private const string MetricsPort = "MetricsPort";
+
+    /// <summary>
     /// The name of the section that contains the rate limiting settings in the configuration.
     /// </summary>
     private const string RateLimiting = "RateLimiting";
@@ -119,6 +124,11 @@ public static class ConfigurationExtensions
     /// The name of the secure store path in the configuration.
     /// </summary>
     private const string StorePath = "StorePath";
+
+    /// <summary>
+    /// The name of the section that contains the telemetry settings in the configuration.
+    /// </summary>
+    private const string Telemetry = "Telemetry";
 
     /// <summary>
     /// The name of the section that contains token secrets in the configuration.
@@ -474,6 +484,23 @@ public static class ConfigurationExtensions
         }
 
         return secureStorePath;
+    }
+
+    #endregion
+
+    #region GetTelemetryMetricsPort
+
+    /// <summary>
+    /// Gets the port that serves the metrics from the configuration.
+    /// </summary>
+    /// <param name="configuration">The configuration instance.</param>
+    /// <returns>The port that serves the metrics.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// If the port is not found in the configuration, or it is not a positive integer.
+    /// </exception>
+    public static int GetTelemetryMetricsPort(this IConfiguration configuration)
+    {
+        return configuration.GetRequiredPositiveInt32(Telemetry, MetricsPort);
     }
 
     #endregion
