@@ -1,0 +1,20 @@
+PocketAdvisor {{ include "pocketadvisor.appImageTag" (dict "context" . "image" .Values.api.image) }} is
+released as "{{ .Release.Name }}" (revision {{ .Release.Revision }}) in the namespace "{{ .Release.Namespace }}".
+
+  Frontend: {{ .Values.web.publicUrl }}
+  API:      {{ .Values.api.publicUrl }} (ASPNETCORE_ENVIRONMENT={{ .Values.api.environment }})
+
+A released revision is not yet a working one. Check it with:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "pocketadvisor.fullname" . }}-api
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+  curl -i {{ .Values.api.publicUrl }}/health
+
+History and rollback:
+
+  helm history {{ .Release.Name }} -n {{ .Release.Namespace }}
+  helm rollback {{ .Release.Name }} <revision> -n {{ .Release.Namespace }} --wait
+
+A rollback restores the Kubernetes objects of the earlier revision, not the database:
+the migrations that a newer API version applied stay applied.

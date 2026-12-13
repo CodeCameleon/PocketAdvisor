@@ -1,0 +1,181 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PocketAdvisor chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "api", "web", "database", "networkPolicy", "rollout"],
+  "definitions": {
+    "appImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest", "pullPolicy"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "$ref": "#/definitions/imageTag" },
+        "digest": { "$ref": "#/definitions/imageDigest" },
+        "pullPolicy": { "$ref": "#/definitions/pullPolicy" }
+      }
+    },
+    "imageTag": {
+      "description": "Empty, or a valid image tag.",
+      "type": "string",
+      "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$"
+    },
+    "imageDigest": {
+      "description": "Empty, or the sha256 digest of the image.",
+      "type": "string",
+      "pattern": "^(sha256:[a-f0-9]{64})?$"
+    },
+    "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] },
+    "publicUrl": {
+      "description": "An absolute http(s) URL without a trailing slash.",
+      "type": "string",
+      "pattern": "^https?://[A-Za-z0-9._~:-]+(/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-])?$"
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "port"],
+      "properties": {
+        "type": { "enum": ["ClusterIP", "NodePort"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "nodePort": {
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 30000, "maximum": 32767 }]
+        }
+      }
+    },
+    "secretName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 253
+    },
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": { "type": "object", "required": ["cpu", "memory"] },
+        "limits": { "type": "object", "required": ["memory"] }
+      }
+    }
+  },
+  "properties": {
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag"],
+      "properties": {
+        "tag": { "$ref": "#/definitions/imageTag" }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/secretName" }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "replicas",
+        "environment",
+        "publicUrl",
+        "service",
+        "secureStore",
+        "extraEnv",
+        "resources"
+      ],
+      "properties": {
+        "image": { "$ref": "#/definitions/appImage" },
+        "replicas": { "type": "integer", "minimum": 0, "maximum": 1 },
+        "environment": { "enum": ["Development", "Staging", "Production"] },
+        "publicUrl": { "$ref": "#/definitions/publicUrl" },
+        "service": { "$ref": "#/definitions/service" },
+        "secureStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["existingSecret"],
+          "properties": {
+            "existingSecret": { "$ref": "#/definitions/secretName" }
+          }
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "replicas", "publicUrl", "service", "resources"],
+      "properties": {
+        "image": { "$ref": "#/definitions/appImage" },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "publicUrl": { "$ref": "#/definitions/publicUrl" },
+        "service": { "$ref": "#/definitions/service" },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "name", "existingSecret", "persistence", "resources"],
+      "properties": {
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "tag", "digest", "pullPolicy"],
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 },
+            "digest": { "$ref": "#/definitions/imageDigest" },
+            "pullPolicy": { "$ref": "#/definitions/pullPolicy" }
+          }
+        },
+        "name": { "type": "string", "minLength": 1 },
+        "existingSecret": { "$ref": "#/definitions/secretName" },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size", "storageClass"],
+          "properties": {
+            "size": { "type": "string", "pattern": "^[0-9]+(Mi|Gi|Ti)$" },
+            "storageClass": { "type": "string" }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "rollout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxSurge",
+        "maxUnavailable",
+        "minReadySeconds",
+        "progressDeadlineSeconds",
+        "revisionHistoryLimit"
+      ],
+      "properties": {
+        "maxSurge": { "type": ["integer", "string"] },
+        "maxUnavailable": { "type": ["integer", "string"] },
+        "minReadySeconds": { "type": "integer", "minimum": 0 },
+        "progressDeadlineSeconds": { "type": "integer", "minimum": 30 },
+        "revisionHistoryLimit": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

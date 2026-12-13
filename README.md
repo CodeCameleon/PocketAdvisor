@@ -10,6 +10,7 @@
 [![TypeScript](https://img.shields.io/github/package-json/dependency-version/CodeCameleon/PocketAdvisor/dev/typescript?filename=Frontend%2Fpackage.json&logo=typescript&color=3178C6)](Frontend/package.json)
 ![PostgreSQL 19](https://img.shields.io/badge/PostgreSQL-19-4169E1?logo=postgresql&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Kubernetes: Kind + Helm](https://img.shields.io/badge/Kubernetes-Kind%20%2B%20Helm-326CE5?logo=kubernetes&logoColor=white)
 
 ![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
 ![Dockerfile lint: hadolint](https://img.shields.io/badge/Dockerfile%20lint-hadolint-2496ED?logo=docker&logoColor=white)
@@ -22,6 +23,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 26 and npm 11+](https://nodejs.org) (the version is in `Frontend/.nvmrc`, so `nvm use` or `fnm use` in `Frontend/` picks it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
+- For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell
 
 ---
 
@@ -131,7 +133,7 @@ The following variables in `.env` affect the backend container (all optional):
 | Variable | Default | Purpose |
 |---|---|---|
 | `APP_VERSION` | `development` | Image tag (`pocketadvisor-api:<version>`, `pocketadvisor-web:<version>`) and the version recorded in the images |
-| `API_PORT` | `5078` | Host port of the API, published on `127.0.0.1` only (the container listens on `8080`). If you change it, update `apiUrl` in `Frontend/src/environments/environment.ts` as well. |
+| `API_PORT` | `5078` | Host port of the API, published on `127.0.0.1` only (the container listens on `8080`). The frontend container gets the matching API URL automatically. For the development server, update `Frontend/src/runtime-config/config.js` as well. |
 | `ASPNETCORE_ENVIRONMENT` | `Production` | `.env.example` sets `Development` for local work, which enables Swagger, the data seeding (with the publicly known seed credentials) and detailed error messages. Never use it for a deployment. |
 
 The container reaches the database as `db:5432` on the Compose network, and its health check calls `GET /health` from inside the container. The API runs as the non-root `app` user (UID `1654`); on a Linux host, `secrets.key` must be readable by that user, since Compose secrets are bind mounts.
@@ -271,7 +273,7 @@ npm start
 
 The app is served at `http://localhost:4200` and calls the backend at `http://localhost:5078/api`.
 
-The API base URL comes from the environment files in `src/environments/`. `environment.ts` targets the local backend (`http://localhost:5078/api`) and is used by the development configuration (`npm start`). The production configuration (`npm run build`) replaces it with `environment.prod.ts` (`fileReplacements` in `angular.json`), which targets `https://api.pocketadvisor.codecameleon.com/api`.
+The API base URL is not compiled into the bundle: `index.html` loads `config.js` before the application, and that file sets it. The development server serves `src/runtime-config/config.js`, which targets the local backend (`http://localhost:5078/api`), edit it to use another backend. A production build (`npm run build`) contains no `config.js` and no fallback URL, so the server that hosts it has to provide `config.js`, as the frontend container does ([3.3](#33-run-the-frontend-in-docker-alternative-to-32)). This way the same build runs in every environment.
 
 ### 3.3 Run the frontend in Docker (alternative to 3.2)
 
@@ -292,7 +294,9 @@ The following variables in `.env` affect the frontend container (all optional):
 | Variable | Default | Purpose |
 |---|---|---|
 | `WEB_PORT` | `4200` | Host port of the frontend, published on `127.0.0.1` only (the container listens on `8080`). It must match `Frontend:BaseUrl` of the backend, otherwise CORS rejects the API calls. |
-| `ANGULAR_CONFIGURATION` | `production` | The Angular build configuration, which selects the environment file and therefore the API URL compiled into the bundle. `.env.example` sets `development`, which targets the local API (`environment.ts`); `production` targets the production API (`environment.prod.ts`). The Content-Security-Policy of the container follows the same environment file, so it always allows exactly the API the bundle calls. Changing it requires a rebuild (`--build`). |
+| `ANGULAR_CONFIGURATION` | `production` | The Angular build configuration. It only selects optimisation and source maps (`.env.example` sets `development` for readable code in the browser), not the API URL. Changing it requires a rebuild (`--build`). |
+
+The API URL is configuration of the container, not of the image: `docker-compose.yml` sets the `API_URL` environment variable of the `web` service to `http://localhost:${API_PORT}/api`. When the container starts, `nginx/40-pocketadvisor-runtime-config.sh` writes it into `config.js`, which the app loads before the bundle, and into the `connect-src` of the Content-Security-Policy, so the policy always allows exactly the API the app calls. A missing or malformed `API_URL` (it must be an absolute `http(s)` URL without a trailing slash) stops the container with an error in its log. Changing it only needs a restart (`docker compose up -d web`), not a rebuild, and the image CI publishes runs unchanged in every environment.
 
 The API only accepts calls from the configured frontend origin (`Frontend:BaseUrl`), which is `http://localhost:4200` in `appsettings.Development.json`. The containerized frontend therefore works against a backend running in the `Development` environment, as set in `.env.example`.
 
@@ -368,11 +372,12 @@ The two badges at the top of this README show the result of the latest run for a
 
 ```
 backend-static      ─┐
-backend-unit-tests  ─┤
-frontend-static     ─┤           ┌─ image-scan (pocketadvisor-api, pocketadvisor-web)
-frontend-unit-tests ─┼─ build ───┤
-dockerfile-lint     ─┤           └─ integration-tests (load ─ start ─ smoke test ─ full suite)
-secret-scan         ─┤
+backend-unit-tests  ─┤           ┌─ image-scan (pocketadvisor-api, pocketadvisor-web)
+frontend-static     ─┤           │
+frontend-unit-tests ─┤           ├─ integration-tests (load ─ start ─ smoke test ─ full suite)
+dockerfile-lint     ─┼─ build ───┤
+secret-scan         ─┤           └─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
+chart-lint          ─┤
 gate-tests          ─┘
 ```
 
@@ -384,16 +389,18 @@ gate-tests          ─┘
 | `frontend-unit-tests` | The services, the session interceptor, the route guards and the logic of the components, without a backend or a browser. A run that finds no tests fails. | [3.5](#35-unit-tests) |
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
 | `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
+| `chart-lint` | The Helm chart with the values of every environment: `helm lint` (including `values.schema.json`), the rendered manifests strictly against the Kubernetes 1.37 API schemas (kubeconform), negative controls that the schema must reject, and a Trivy misconfiguration scan of the chart. | [6.6](#66-checks) |
 | `gate-tests` | The security gate itself, with synthetic reports ([5.3](#53-image-scan-and-security-gate)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
+| `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. | [6](#6-kubernetes-kind-and-helm) |
 | `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
 
-The first seven jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan and the integration tests only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first eight jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests and the Kind deployment only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
 The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub and API containers.
 
-A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, and that the built API image passed the integration tests from its HTTP API down to PostgreSQL. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
+A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, and that both images can be deployed with the Helm chart, upgraded and rolled back. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
 ### 5.2 Build once, scan the same artifact
 
@@ -476,11 +483,11 @@ The scan only covers the current files, not the Git history. If a real secret is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)` and `Integration tests`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Helm chart checks`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)`, `Integration tests` and `Kind deployment`.
 
 ### 5.7 Publishing and attestations
 
-The `publish` job runs only for a push to `main`, and only after the image scan, the security gate and the integration tests have passed. For each image it repeats the checks of [5.2](#52-build-once-scan-the-same-artifact) (the archive checksum and the image ID against the `build` job's outputs, and that the SBOM and the scan are about this image ID), loads the archive, checks that the loaded layers are the archive's layers, and pushes it to GitHub Container Registry as `ghcr.io/<owner>/<repository>/<image>:<commit>`. So what is published is exactly what was built, scanned and tested, not a rebuild.
+The `publish` job runs only for a push to `main`, and only after the image scan, the security gate, the integration tests and the Kind deployment have passed. For each image it repeats the checks of [5.2](#52-build-once-scan-the-same-artifact) (the archive checksum and the image ID against the `build` job's outputs, and that the SBOM and the scan are about this image ID), loads the archive, checks that the loaded layers are the archive's layers, and pushes it to GitHub Container Registry as `ghcr.io/<owner>/<repository>/<image>:<commit>`. So what is published is exactly what was built, scanned and tested, not a rebuild.
 
 Two signed statements are then attached to the pushed digest, using the run's OIDC identity, so there is no stored key or secret:
 
@@ -495,3 +502,133 @@ gh attestation verify oci://ghcr.io/<owner>/<repository>/pocketadvisor-api@sha25
 ```
 
 The attestation shows where the digest came from. It does not show that the image is free of vulnerabilities: that is what the security gate decided for this digest's content.
+
+## 6. Kubernetes (Kind and Helm)
+
+Besides Docker Compose, the application can run in a local Kubernetes cluster, installed with a Helm chart. Each environment is a separate Helm release in its own namespace, with its own database, Secrets, configuration and ports, and it pins the version it runs in Git.
+
+| Path | Content |
+|---|---|
+| `deploy/kind/cluster.yaml` | The Kind cluster: one node, with the node image pinned by digest, and the port mappings of the environments on `127.0.0.1`. |
+| `deploy/charts/pocketadvisor/` | The chart: the API and web Deployments, the PostgreSQL StatefulSet with its persistent volume, the Services, a NetworkPolicy and a `helm test` smoke test. `values.yaml` holds the defaults, `values.schema.json` validates every value before rendering. |
+| `deploy/environments/<name>/values.yaml` | What differs per environment: the image version, the ASP.NET Core environment, the addresses and the ports. |
+| `deploy/scripts/` | `load-images.sh`, `create-secrets.sh` and `deploy.sh`, used the same way locally and in CI. Every command names the `kind-pocketadvisor` context explicitly, so the scripts never act on another cluster. |
+
+| Environment | Namespace | Frontend | API | Configuration |
+|---|---|---|---|---|
+| `dev` | `pocketadvisor-dev` | `http://localhost:4300` | `http://localhost:5300` | `Development`: Swagger and the demo data, like the Compose setup |
+| `staging` | `pocketadvisor-staging` | `http://127.0.0.1:4301` | `http://127.0.0.1:5301` | `Production`: no Swagger, no demo data, two web replicas |
+
+The ports do not overlap with Docker Compose (`4200`, `5078`, `5432`), so both can run at the same time. Staging uses `127.0.0.1` on purpose: browsers keep cookies per host name and not per port, so with different host names the refresh token cookies of the two environments do not overwrite each other. Open each environment at exactly the address in the table, otherwise CORS rejects the API calls.
+
+### 6.1 Create the cluster
+
+```bash
+kind create cluster --config deploy/kind/cluster.yaml
+kubectl --context kind-pocketadvisor get nodes
+```
+
+The cluster is a single node inside Docker. It shows how the deployment, the probes, the rollouts and the persistent volume behave, but three pods on one node still depend on that one machine, so it proves nothing about surviving a node failure.
+
+### 6.2 Build and load the images
+
+The node of a Kind cluster has its own image store, separate from Docker's, so the images are built locally and then loaded into it. `docker compose build` tags them with `APP_VERSION` of `.env`, and that has to be the version the environment pins (`image.tag` in its values file, `0.4.0` at the moment). With `APP_VERSION=0.4.0` in `.env`:
+
+```bash
+docker compose build api web
+bash deploy/scripts/load-images.sh        # the version defaults to APP_VERSION of .env
+```
+
+The environments use `pullPolicy: Never` for these local images, so an image that was not loaded fails with `ErrImageNeverPull` instead of a pull attempt from Docker Hub. The web image takes its API URL from the environment at start-up ([3.3](#33-run-the-frontend-in-docker-alternative-to-32)), so the same two images serve both environments. To run the images that CI published instead, set `api.image.repository`/`web.image.repository` to `ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api`/`-web`, the version to the commit SHA (or `digest` to the published digest), `pullPolicy` to `IfNotPresent`, and, while the packages are private, `imagePullSecrets` to a `docker-registry` Secret with a token that can read them.
+
+### 6.3 Create the Secrets
+
+The chart refers to two Secrets by name and never contains secret values. They are created per environment, out of band:
+
+```bash
+bash deploy/scripts/create-secrets.sh dev
+bash deploy/scripts/create-secrets.sh staging
+```
+
+- `pocketadvisor-database`: the database username and password. By default they are read from `POSTGRES_USER` and `POSTGRES_PASSWORD` of `.env`, and they must match the credentials in the SecureStore.
+- `pocketadvisor-secure-store`: `secrets.bin` and `secrets.key` of the backend ([2.2](#22-obtain-the-key-file-existing-store) / [2.3](#23-create-your-own-store-independent-setup-only)), or other files given in `SECURE_STORE` and `SECURE_KEY`.
+
+For real isolation, give each environment its own store and credentials. `GENERATE_SECURE_STORE=1` creates a throwaway store with random token secrets for the given `POSTGRES_USER`/`POSTGRES_PASSWORD` (this is what CI does), but its Resend key is a placeholder, so that environment cannot send emails. The manifests are piped to `kubectl` on stdin, so the values never appear on a command line or in a temporary file. A running pod does not see a changed Secret: run `kubectl --context kind-pocketadvisor -n pocketadvisor-<env> rollout restart deployment/pocketadvisor-api` afterwards.
+
+### 6.4 Deploy an environment
+
+```bash
+bash deploy/scripts/deploy.sh dev
+bash deploy/scripts/deploy.sh staging
+```
+
+`deploy.sh` uses the same inputs (the chart, the environment's values file and any extra arguments) for every step, so what is checked is exactly what gets installed:
+
+1. `helm lint`, which also validates the values against `values.schema.json`,
+2. a server-side dry run of the rendered manifest against the cluster's API,
+3. `helm upgrade --install --wait`, which only returns once every workload is ready,
+4. `helm test`, a pod that calls the API (`/health` must be `Healthy`, so the database is reachable) and the frontend through their Services, and checks that `config.js` points to this environment's API.
+
+`helm upgrade` succeeding is not yet proof that the application works: open the frontend, or check from outside the cluster, the same path the browser takes:
+
+```bash
+curl -i http://localhost:5300/health
+curl -s http://localhost:4300/config.js
+kubectl --context kind-pocketadvisor -n pocketadvisor-dev get pods,svc,pvc
+```
+
+The API applies the database migrations before it starts listening, so its startup probe allows up to a minute for the first start. Its readiness probe is `/health`, which includes the database check, so an API that cannot reach the database is taken out of its Service but not restarted. Its liveness probe is `/health/live`, which runs no check, so a database outage does not restart the API pods. The database pod can only be reached from the API pods of the same release (NetworkPolicy), and every container runs as a non-root user with a read-only root file system, no Linux capabilities and the default seccomp profile.
+
+### 6.5 Switch the version, promote and roll back
+
+The version an environment runs is `image.tag` in its values file. A new version is built and loaded as in 6.2, then the line is changed and the environment deployed again:
+
+```bash
+# deploy/environments/dev/values.yaml: image.tag: "0.5.0"
+bash deploy/scripts/deploy.sh dev
+helm history pocketadvisor --kube-context kind-pocketadvisor -n pocketadvisor-dev
+```
+
+`--set image.tag=0.5.0` on the `deploy.sh` command line does the same for a one-off test, but it is not kept in Git, so the next deployment from the values file switches back. Promotion to staging is the same one-line change in `deploy/environments/staging/values.yaml`, to a version that already ran in dev: the image is not rebuilt, the same artifact moves on.
+
+The rolling update starts the new pod first and removes the old one only when the new one is ready (`maxSurge: 1`, `maxUnavailable: 0`), so a version that never becomes ready leaves the old one serving, and `helm upgrade --wait` fails after the timeout. A failed release is not rolled back automatically, a person decides between a rollback and a fix:
+
+```bash
+helm history pocketadvisor --kube-context kind-pocketadvisor -n pocketadvisor-dev
+helm rollback pocketadvisor <revision> --kube-context kind-pocketadvisor -n pocketadvisor-dev --wait
+kubectl --context kind-pocketadvisor -n pocketadvisor-dev rollout status deployment/pocketadvisor-api
+```
+
+The `APP VERSION` column of `helm history` is only the `appVersion` metadata of the chart, so it stays `0.4.0` whatever image a revision runs. What actually runs is the image of the Deployments, which `deploy.sh` prints at the end:
+
+```bash
+kubectl --context kind-pocketadvisor -n pocketadvisor-dev get deployments \
+  -o custom-columns='DEPLOYMENT:.metadata.name,IMAGE:.spec.template.spec.containers[0].image'
+```
+
+A rollback creates a new revision with the objects of the earlier one. Afterwards, change the values file in Git as well, otherwise the next `deploy.sh` brings the faulty version back. A rollback does not touch the database: the migrations a newer API version applied stay applied, so rolling back across a migration is only safe if the migration is backward compatible.
+
+### 6.6 Checks
+
+The same checks as the `chart-lint` CI job, without a cluster:
+
+```bash
+helm lint deploy/charts/pocketadvisor --values deploy/environments/dev/values.yaml
+helm template pocketadvisor deploy/charts/pocketadvisor --namespace pocketadvisor-dev \
+  --values deploy/environments/dev/values.yaml | kubeconform -strict -summary -kubernetes-version 1.37.0
+trivy config --severity HIGH,CRITICAL deploy/charts/pocketadvisor
+```
+
+The `kind-deploy` CI job runs the whole of this section on the built images: it deploys `dev` and `staging`, switches `dev` to another version and rolls it back, deletes the database pod and checks that the data survived on the persistent volume, and deletes the API pod and checks that it is replaced.
+
+### 6.7 Data and clean-up
+
+The database is a StatefulSet whose volume claim (`data-pocketadvisor-db-0`) outlives the pod, a rollback and even `helm uninstall`, so the data survives all of them. It is only deleted with the namespace or the cluster:
+
+```bash
+helm uninstall pocketadvisor --kube-context kind-pocketadvisor -n pocketadvisor-dev   # keeps the data
+kubectl --context kind-pocketadvisor delete namespace pocketadvisor-dev               # deletes the data and the Secrets
+kind delete cluster --name pocketadvisor                                              # deletes everything
+```
+
+The persistent volume of Kind is a directory inside the node container, not a backup. A backup of the database is not part of this setup yet.

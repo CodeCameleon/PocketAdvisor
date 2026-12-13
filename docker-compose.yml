@@ -53,6 +53,9 @@ services:
         BUILD_CONFIGURATION: ${ANGULAR_CONFIGURATION:-production}
     image: pocketadvisor-web:${APP_VERSION:-development}
     restart: unless-stopped
+    environment:
+      # Written into config.js and the Content-Security-Policy when the container starts.
+      API_URL: http://localhost:${API_PORT:-5078}/api
     ports:
       - "127.0.0.1:${WEB_PORT:-4200}:8080"
     healthcheck:

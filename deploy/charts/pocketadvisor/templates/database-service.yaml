@@ -1,0 +1,18 @@
+# The headless Service of the database StatefulSet. Its name resolves to the database pod,
+# and it is only reachable inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pocketadvisor.fullname" . }}-db
+  labels:
+    {{- include "pocketadvisor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  clusterIP: None
+  selector:
+    {{- include "pocketadvisor.selectorLabels" (dict "context" . "component" "database") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP

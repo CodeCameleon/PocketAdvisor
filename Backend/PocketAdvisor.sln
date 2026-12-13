@@ -56,6 +56,61 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integr
 		..\.github\integration-tests\exchange_rate_stub.py = ..\.github\integration-tests\exchange_rate_stub.py
 	EndProjectSection
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Deploy", "Deploy", "{3AE9872B-99A2-458B-8263-82962E33A020}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Kind", "Kind", "{F9E8110E-2521-4AD0-94DA-509D4F562F55}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\kind\cluster.yaml = ..\deploy\kind\cluster.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Environments", "Environments", "{B6197A77-772A-4B4F-AEFC-F568D90114AA}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Dev", "Dev", "{FAD7FFEB-2AF9-45F9-8FEC-1E0F27948D5B}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\environments\dev\values.yaml = ..\deploy\environments\dev\values.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Staging", "Staging", "{272C9977-F3D1-4958-A276-47052EBD8037}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\environments\staging\values.yaml = ..\deploy\environments\staging\values.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{688B1237-16D8-43AA-911D-347DB50F5192}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\scripts\common.sh = ..\deploy\scripts\common.sh
+		..\deploy\scripts\create-secrets.sh = ..\deploy\scripts\create-secrets.sh
+		..\deploy\scripts\deploy.sh = ..\deploy\scripts\deploy.sh
+		..\deploy\scripts\load-images.sh = ..\deploy\scripts\load-images.sh
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Charts", "Charts", "{2D2E5A63-AA8C-4682-920F-7FE1221D8C8F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "PocketAdvisor", "PocketAdvisor", "{D04CEFA3-B702-4BCC-B3EE-E825F2E1D1F4}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\charts\pocketadvisor\.helmignore = ..\deploy\charts\pocketadvisor\.helmignore
+		..\deploy\charts\pocketadvisor\Chart.yaml = ..\deploy\charts\pocketadvisor\Chart.yaml
+		..\deploy\charts\pocketadvisor\values.schema.json = ..\deploy\charts\pocketadvisor\values.schema.json
+		..\deploy\charts\pocketadvisor\values.yaml = ..\deploy\charts\pocketadvisor\values.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Templates", "Templates", "{8C903445-68AC-4686-BCE5-F6C8912C4DE0}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\charts\pocketadvisor\templates\_helpers.tpl = ..\deploy\charts\pocketadvisor\templates\_helpers.tpl
+		..\deploy\charts\pocketadvisor\templates\api-deployment.yaml = ..\deploy\charts\pocketadvisor\templates\api-deployment.yaml
+		..\deploy\charts\pocketadvisor\templates\api-service.yaml = ..\deploy\charts\pocketadvisor\templates\api-service.yaml
+		..\deploy\charts\pocketadvisor\templates\database-service.yaml = ..\deploy\charts\pocketadvisor\templates\database-service.yaml
+		..\deploy\charts\pocketadvisor\templates\database-statefulset.yaml = ..\deploy\charts\pocketadvisor\templates\database-statefulset.yaml
+		..\deploy\charts\pocketadvisor\templates\networkpolicy.yaml = ..\deploy\charts\pocketadvisor\templates\networkpolicy.yaml
+		..\deploy\charts\pocketadvisor\templates\NOTES.txt = ..\deploy\charts\pocketadvisor\templates\NOTES.txt
+		..\deploy\charts\pocketadvisor\templates\web-deployment.yaml = ..\deploy\charts\pocketadvisor\templates\web-deployment.yaml
+		..\deploy\charts\pocketadvisor\templates\web-service.yaml = ..\deploy\charts\pocketadvisor\templates\web-service.yaml
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{5E6454D5-BD43-43D5-9731-BEE541D8D6F5}"
+	ProjectSection(SolutionItems) = preProject
+		..\deploy\charts\pocketadvisor\templates\tests\smoke-test.yaml = ..\deploy\charts\pocketadvisor\templates\tests\smoke-test.yaml
+	EndProjectSection
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -107,5 +162,14 @@ Global
 		{0253EDD4-8C9D-484C-8FCD-4A535BA5C647} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
 		{AEBC34AA-FEA2-4F2F-9CCE-E4CE6C703F19} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
 		{C35E52D5-F363-4923-ACF0-2EF419EFA93B} = {A629A416-957C-4CEA-A6E6-85ED31ED804A}
+		{F9E8110E-2521-4AD0-94DA-509D4F562F55} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{B6197A77-772A-4B4F-AEFC-F568D90114AA} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{FAD7FFEB-2AF9-45F9-8FEC-1E0F27948D5B} = {B6197A77-772A-4B4F-AEFC-F568D90114AA}
+		{272C9977-F3D1-4958-A276-47052EBD8037} = {B6197A77-772A-4B4F-AEFC-F568D90114AA}
+		{688B1237-16D8-43AA-911D-347DB50F5192} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{2D2E5A63-AA8C-4682-920F-7FE1221D8C8F} = {3AE9872B-99A2-458B-8263-82962E33A020}
+		{D04CEFA3-B702-4BCC-B3EE-E825F2E1D1F4} = {2D2E5A63-AA8C-4682-920F-7FE1221D8C8F}
+		{8C903445-68AC-4686-BCE5-F6C8912C4DE0} = {D04CEFA3-B702-4BCC-B3EE-E825F2E1D1F4}
+		{5E6454D5-BD43-43D5-9731-BEE541D8D6F5} = {8C903445-68AC-4686-BCE5-F6C8912C4DE0}
 	EndGlobalSection
 EndGlobal

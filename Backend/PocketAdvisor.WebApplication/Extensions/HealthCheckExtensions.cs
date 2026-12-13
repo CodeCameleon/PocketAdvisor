@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using PocketAdvisor.WebApplication.HealthChecks;
 
@@ -16,9 +17,17 @@ public static class HealthCheckExtensions
     private const string DatabaseCheckName = "Database";
 
     /// <summary>
-    /// The path of the health check endpoint.
+    /// The path of the health check endpoint. It runs every check, including the database,
+    /// so it tells whether the instance can serve requests (readiness).
     /// </summary>
     private const string HealthPath = "/health";
+
+    /// <summary>
+    /// The path of the liveness endpoint. It runs no check, so it only tells whether the process
+    /// still answers HTTP requests. A database outage must not fail it, otherwise every instance
+    /// would be restarted at once without fixing the database.
+    /// </summary>
+    private const string LivenessPath = "/health/live";
 
     /// <summary>
     /// The maximum time the database health check may take before it is reported as unhealthy.
@@ -47,12 +56,16 @@ public static class HealthCheckExtensions
     #region MapPocketAdvisorHealthChecks
 
     /// <summary>
-    /// Adds the health check endpoint of the application to the web application instance.
+    /// Adds the health check and liveness endpoints of the application to the web application instance.
     /// </summary>
     /// <param name="application">The web application instance.</param>
     public static void MapPocketAdvisorHealthChecks(this Microsoft.AspNetCore.Builder.WebApplication application)
     {
         application.MapHealthChecks(HealthPath).AllowAnonymous();
+        application.MapHealthChecks(LivenessPath, new()
+        {
+            Predicate = _ => false
+        }).AllowAnonymous();
     }
 
     #endregion
