@@ -104,10 +104,16 @@ echo "== 4. Reinstalling dev: a new, empty volume"
 bash "${repo_root}/deploy/scripts/deploy.sh" dev \
   --values "${repo_root}/deploy/kind/local-images.values.yaml" --set-string "image.tag=${APP_VERSION}"
 # Unless the API restarted in between (and migrated the new database), the schema is gone.
-# Either way the accounts written before must be gone, which is checked without the API.
-lost="$(sql "SELECT CASE WHEN to_regclass('public.\"Accounts\"') IS NULL THEN 0 ELSE (SELECT count(*) FROM \"Accounts\" WHERE \"Name\" IN ('${account_a}', '${account_b}')) END")"
-[ "${lost}" = "0" ] || { echo "The new database still has the drill accounts: the data was not lost." >&2; exit 1; }
-echo "The new database does not have the drill accounts: the data is lost."
+# Either way the accounts written before must be gone, which is checked without the API. Two
+# queries, because PostgreSQL resolves every table of a statement before it runs it, so a query
+# that only reads "Accounts" when it exists still fails when it does not.
+if [ "$(sql "SELECT to_regclass('public.\"Accounts\"') IS NOT NULL")" = "t" ]; then
+  lost="$(sql "SELECT count(*) FROM \"Accounts\" WHERE \"Name\" IN ('${account_a}', '${account_b}')")"
+  [ "${lost}" = "0" ] || { echo "The new database still has the drill accounts: the data was not lost." >&2; exit 1; }
+  echo "The new database was migrated again, but it does not have the drill accounts: the data is lost."
+else
+  echo "The new database has no Accounts table: the data is lost."
+fi
 
 echo "== 5. Restoring the backup"
 bash "${repo_root}/deploy/scripts/restore-database.sh" dev "${dump}" --yes

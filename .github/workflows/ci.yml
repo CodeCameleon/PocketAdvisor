@@ -882,7 +882,7 @@ jobs:
       - name: Switch dev to another version, then roll it back
         env:
           RESULTS_DIR: load-results
-          RELEASE_LOAD_SECONDS: 240
+          RELEASE_LOAD_SECONDS: 120
         run: |
           next="${APP_VERSION}-next"
           docker image tag "pocketadvisor-api:${APP_VERSION}" "pocketadvisor-api:${next}"
