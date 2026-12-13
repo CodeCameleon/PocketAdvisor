@@ -395,17 +395,19 @@ observability-config─┘
 | `frontend-static` | Locked install, Prettier, ESLint and the audit of the production dependencies, on the Node.js version of `Frontend/.nvmrc`, which is the major version of `Frontend/Dockerfile`. | [3.4](#34-static-checks) |
 | `frontend-unit-tests` | The services, the session interceptor, the route guards and the logic of the components, without a backend or a browser. A run that finds no tests fails. | [3.5](#35-unit-tests) |
 | `dockerfile-lint` | Both Dockerfiles with the pinned hadolint image and `.hadolint.yaml`. | [4](#4-dockerfile-linting) |
-| `secret-scan` | The checked-out files for committed secrets ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` |
+| `secret-scan` | The checked-out files and the whole Git history for committed secrets, and a negative control with a key that was committed and deleted again ([5.4](#54-secret-scan)). | `trivy fs --scanners secret --exit-code 1 .` and `bash .github/scripts/scan-history-secrets.sh` |
 | `chart-lint` | The Helm chart with the values of every environment: `helm lint` (including `values.schema.json`), the rendered manifests strictly against the Kubernetes 1.37 API schemas (kubeconform), negative controls that the schema must reject, and a Trivy misconfiguration scan of the chart. | [6.6](#66-checks) |
 | `gate-tests` | The security gate and the observability consistency check themselves, with synthetic inputs ([5.3](#53-image-scan-and-security-gate), [8.4](#84-checks)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
 | `observability-config` | The Prometheus configuration, the SLI recording rules and alerts against synthetic series (`promtool test rules`), the Loki and Alloy configuration, all with the images of `docker-compose.yml`, and that the dashboards only query existing recording rules and link to existing runbooks. | [8.4](#84-checks) |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
-| `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. | [6](#6-kubernetes-kind-and-helm) |
+| `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. Last, it rotates the token secrets of `dev` and checks that a token from before the rotation is rejected and a new login is accepted ([5.9](#59-secret-management-and-rotation)). | [6](#6-kubernetes-kind-and-helm) |
 | `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release with `deploy/scripts/install-argocd.sh`, and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
 | `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy, together with the observability stack of section 8. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. Afterwards it checks the telemetry of the run: Prometheus scrapes the API and every rule evaluates, the SLIs have values, Loki has the request log, and Grafana provisioned the dashboards. | [2.8](#28-integration-tests), [8](#8-observability) |
 
 The first nine jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+
+Besides the pipeline, the `security-rescan` workflow ([5.8](#58-scheduled-re-scan-of-the-running-releases)) checks the releases that `dev` and `staging` run against the current vulnerability database every day.
 
 The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub, API and observability containers.
 
@@ -482,9 +484,22 @@ The `gate-tests` job tests the gate logic with synthetic reports: a clean report
 
 ### 5.4 Secret scan
 
-The `secret-scan` job runs the Trivy secret scanner on the files of the checked-out commit and fails if it finds a secret, such as an API key or a private key. Trivy masks the matched values in its output, so the log does not repeat them. The encrypted `secrets.bin` is not a finding; `secrets.key` and `.env` must never be committed (see [2.2](#22-obtain-the-key-file-existing-store)).
+The `secret-scan` job runs the Trivy secret scanner twice, with the same pinned release and the same rules, and fails if either run finds a secret such as an API key or a private key. Trivy masks the matched values, so the log does not repeat them.
 
-The scan only covers the current files, not the Git history. If a real secret is ever found, first revoke or rotate it at the service that issued it, then remove it from the repository. Deleting it in a new commit, or even rewriting the history, does not invalidate a secret that was already pushed.
+1. **The files of the checked-out commit**: `trivy fs --scanners secret --exit-code 1 .`
+2. **The whole Git history**: `bash .github/scripts/scan-history-secrets.sh`. A secret that was committed and deleted in the next commit is not in the files of the last commit, but it is in every clone, so the first scan cannot see it. The script writes every distinct file version that any commit of any fetched branch ever contained into a temporary directory, under its original path (so the path rules of Trivy apply as in the first scan), scans that directory, and removes it. A finding is reported with the rule, the file, the line and the first commit that has it, never with the value. The checkout of the job has `fetch-depth: 0`, because a shallow clone would hide most of the history.
+
+The history scan has the same three outcomes as the security gate ([5.3](#53-image-scan-and-security-gate)): exit code 0 (scanned completely, nothing found), 1 (a secret was found) and 2 (no trustworthy result: a shallow clone, a missing tool, a failed Trivy run or an unreadable report). A scan that did not run is never a clean one.
+
+The step after it, `.github/scripts/test-history-scan.sh`, is the negative control. In a throwaway repository it checks that a clean history passes, that a private key (generated with OpenSSL, never stored in this repository) that is committed and deleted in the next commit is invisible to the first scan but found by the history scan, that the report names the file without repeating the key, and that a shallow clone ends in exit code 2.
+
+What the scans do not show:
+
+- Trivy recognises known formats (private keys, cloud and service tokens), not any password. A value without a recognisable shape is not found.
+- Files larger than 1 MiB are counted and reported, not scanned. Only the branches that the job fetched are covered, not forks, deleted branches or objects that no ref reaches. GitHub's own secret scanning and push protection (repository settings, not part of this repository) are a useful complement.
+- The encrypted `secrets.bin` is a binary file and not a finding; what protects it is `secrets.key`, which must never be committed. If the key is ever exposed, see [5.9](#59-secret-management-and-rotation).
+
+If a real secret is ever found, first revoke or rotate it at the service that issued it, then remove it from the repository. Deleting it in a new commit, or even rewriting the history, does not invalidate a secret that was already pushed.
 
 ### 5.5 Dependency updates
 
@@ -513,6 +528,55 @@ gh attestation verify oci://ghcr.io/<owner>/<repository>/pocketadvisor-api@sha25
 The attestation shows where the digest came from. It does not show that the image is free of vulnerabilities: that is what the security gate decided for this digest's content.
 
 Publishing does not deploy anything. The release workflow takes the published digests from here, verifies these attestations and proposes the release for `dev` in a pull request ([7.4](#74-releases-promotion-and-rollback)).
+
+### 5.8 Scheduled re-scan of the running releases
+
+The security gate decides once, when an image is built. A vulnerability published a week later does not change that verdict, although the image keeps running. The `security-rescan` workflow (`.github/workflows/security-rescan.yml`) asks the same question again every day at 03:41 UTC, and on demand (Actions, "Run workflow"), for what the environments run according to Git:
+
+1. It reads the repository, the digest and the release commit of each image from `deploy/environments/dev/values.yaml` and `deploy/environments/staging/values.yaml`. An environment without a release is an error, not a pass: nothing was checked.
+2. It verifies the signed build provenance of the digest: built by `ci.yml` of this repository, from that commit of `main`, on a GitHub-hosted runner (the check of the release workflow, [7.4](#74-releases-promotion-and-rollback)).
+3. It pulls the image by digest, saves it as an archive and identifies it from the archive, as the image scan does ([5.2](#52-build-once-scan-the-same-artifact)).
+4. It makes a new inventory (CycloneDX SBOM) and a vulnerability report with the pinned Trivy, and applies the same gate and the same `.github/security-policy.json`, including its exceptions and the 24 hour limit for the age of the vulnerability database.
+
+The reports of each run are kept for 30 days as `rescan-reports-<environment>-<image>-<run>-<attempt>`, also when the gate blocks. Because the SBOM of every scanned release is kept, a new advisory can be traced to the releases that contained the component.
+
+A BLOCK or an ERROR fails the run, and GitHub notifies the people who watch the repository. The fix is a new release: update the base image or the package, let the pipeline publish it, and merge the release pull request ([7.4](#74-releases-promotion-and-rollback)). A finding that cannot be fixed yet needs a reviewed exception with an expiry, as in [5.3](#53-image-scan-and-security-gate). The workflow only reads: it deploys and changes nothing.
+
+Limits: it checks the releases that Git describes, not what runs in someone's local cluster. A `dev` and a `staging` that run the same release are scanned twice, with the same result. A scheduled workflow only runs from the default branch, and GitHub disables it after 60 days without repository activity. It is not a required check of pull requests.
+
+### 5.9 Secret management and rotation
+
+| Secret | Where it lives | Who reads it |
+|---|---|---|
+| Database user and password | `.env` (git-ignored) for Docker Compose; the `pocketadvisor-database` Secret of each Kubernetes environment; the same values inside the SecureStore | The database container; the API, through the SecureStore |
+| Four token secrets (`TokenSecrets:JsonWeb`, `Refresh`, `EmailVerification`, `PasswordReset`) | The SecureStore (`secrets.bin`) | The API |
+| Resend API key | The SecureStore | The API |
+| SecureStore key `secrets.key` | Git-ignored; handed over out of band; the `pocketadvisor-secure-store` Secret of each environment; a Compose secret | The API (a file mounted at runtime) |
+| CI | No repository secrets. The jobs use throwaway stores and passwords, the run's own `GITHUB_TOKEN`, and the OIDC identity of the run for the attestations, so there is no stored key | |
+
+How each stage of the life cycle is handled:
+
+- **Create**: `secrets.bin` holds only values the application needs; the token secrets are random (`openssl rand -base64 48`). Every environment should have its own store ([6.3](#63-create-the-secrets)).
+- **Hand over**: `secrets.key` goes through a secure out-of-band channel, never through Git, a chat or a CI artifact. The Secrets of the cluster are piped to `kubectl` on stdin, so no value appears on a command line or in a file. Argo CD may not manage Secrets (checked in CI, [7](#7-continuous-delivery-with-argo-cd-gitops)).
+- **Use**: the images contain no secret (the `.dockerignore` of the backend excludes `secrets.bin`, `*.key` and `.env` from the build context); the store and its key are mounted at runtime, and the image scan would show a key file in a layer.
+- **Rotate and revoke**: below.
+- **Detect**: the secret scan of the files and of the whole history ([5.4](#54-secret-scan)).
+
+**Rotating the token secrets** (planned, for example every year, or after a suspected exposure). Run on your own machine, in the directory of the store; the value appears on the command line of this one command, so keep it out of the shell history (`set +o history`):
+
+```bash
+SecureStore --store ./secrets.bin --keyfile ./secrets.key set "TokenSecrets:JsonWeb" "$(openssl rand -base64 48)"
+```
+
+The same for the other token secrets. The effects: a new `JsonWeb` secret invalidates every issued JWT immediately (clients refresh them with their refresh token cookie); a new `Refresh` secret makes every stored refresh token hash unmatchable, so every user has to log in again; a new `EmailVerification` or `PasswordReset` secret invalidates the links already sent. Then, for each environment: commit the changed `secrets.bin` in a pull request, run `bash deploy/scripts/create-secrets.sh <environment>`, and restart the API (`kubectl --context kind-pocketadvisor -n pocketadvisor-<environment> rollout restart deployment/pocketadvisor-api`), because a running pod does not read a changed Secret. Finish with the check of both sides: a token from before the rotation must be rejected (401) and a new login must work (200). A new token that works is not enough, because a rotation that changed nothing would pass too.
+
+**Other secrets.** The Resend key: create a new key at Resend, put it in the store, restart the API, then revoke the old key at Resend. The database password has to change in three places that must agree: in PostgreSQL (`ALTER USER`), in the store and in the `pocketadvisor-database` Secret, so plan a short interruption.
+
+**A leaked `secrets.key`** (or a leaked decrypted value) is an incident, not a rotation: revoke first. Every value in the store is exposed, and the committed history of `secrets.bin` stays decryptable with that key, so treat all of it as burned: create a new store with a new key and new random token secrets, revoke the Resend key at Resend, change the database password, replace the Secrets of every environment and restart the API. Cleaning the Git history is a separate step, in a shared repository it affects everyone's clones, and it does not replace the revocation.
+
+**The rotation drill in CI.** The last step of the `kind-deploy` job (`.github/scripts/rotation-drill.sh`) runs this procedure on `dev`, with a throwaway store: it logs in and checks that the token is accepted (200), replaces the Secret with a store with new random token secrets, restarts the API, checks that the same token is now rejected (401), and checks that a new login works and its token is accepted (200). It shows that the deployment picks up a replaced Secret only after the restart and that old tokens stop working. It does not show that the real store was rotated correctly, that copies of the old key are gone, or that an upstream service (Resend, PostgreSQL) revoked the old value: those need to be checked at the service itself.
+
+Vulnerabilities in the application are reported as described in [SECURITY.md](SECURITY.md).
 
 ## 6. Kubernetes (Kind and Helm)
 
@@ -634,7 +698,7 @@ helm template pocketadvisor deploy/charts/pocketadvisor --namespace pocketadviso
 trivy config --severity HIGH,CRITICAL deploy/charts/pocketadvisor
 ```
 
-The `kind-deploy` CI job runs the whole of this section on the built images: it deploys `dev` and `staging`, switches `dev` to another version and rolls it back, deletes the database pod and checks that the data survived on the persistent volume, and deletes the API pod and checks that it is replaced.
+The `kind-deploy` CI job runs the whole of this section on the built images: it deploys `dev` and `staging`, switches `dev` to another version and rolls it back, deletes the database pod and checks that the data survived on the persistent volume, and deletes the API pod and checks that it is replaced. It finishes with the rotation drill of the token secrets ([5.9](#59-secret-management-and-rotation)).
 
 ### 6.7 Data and clean-up
 

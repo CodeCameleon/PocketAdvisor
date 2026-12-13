@@ -1,0 +1,176 @@
+name: security-rescan
+
+# Re-evaluates the images that the environments run against today's vulnerability database
+# (README section 5.8).
+#
+# The security gate of ci.yml decides once, when an image is built. A vulnerability that is
+# published a week later does not change that verdict, although the image keeps running in dev
+# and staging. This workflow asks the same question again every day, for exactly what
+# deploy/environments/<environment>/values.yaml says runs, by digest:
+#
+#   1. read the release and the digest of each image from the desired state in Git,
+#   2. verify the signed build provenance of the digest (the same check as release.yml),
+#   3. pull the image by digest, save it as an archive and identify it the same way as ci.yml,
+#   4. make a fresh inventory (SBOM) and vulnerability report with the pinned Trivy,
+#   5. apply the same policy (.github/security-policy.json) with the same gate.
+#
+# A BLOCK or an ERROR fails the run, and GitHub notifies the people who watch the repository. The
+# fix is a new release: update the base image or the package, let ci.yml publish it, merge the
+# release pull request. A finding that cannot be fixed yet needs a reviewed, expiring exception in
+# the policy file, as for ci.yml. This workflow changes nothing: it only reads.
+#
+# GitHub starts scheduled workflows from the default branch (main), and disables them after 60 days
+# without repository activity. A run by hand (workflow_dispatch) does the same.
+on:
+  schedule:
+    # Every day, outside the busy hours of the full hour. UTC.
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One re-scan at a time, none is cancelled halfway.
+concurrency:
+  group: security-rescan
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rescan:
+    name: Rescan ${{ matrix.environment }} (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read       # pull the image from GitHub Container Registry
+      attestations: read   # verify the build provenance of the digest
+    strategy:
+      # Every environment and image is always checked, so one blocked image does not hide the others.
+      fail-fast: false
+      matrix:
+        environment: [dev, staging]
+        image: [pocketadvisor-api, pocketadvisor-web]
+    env:
+      ENVIRONMENT: ${{ matrix.environment }}
+      IMAGE: ${{ matrix.image }}
+      REPORT_DIR: reports/${{ matrix.environment }}/${{ matrix.image }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # What the environment runs according to Git: the repository of the image, its digest and
+      # the commit of main it was built from. Empty values mean there is no release to check yet,
+      # which is an error and not a pass: nothing was checked.
+      - name: Read the release of the environment
+        run: |
+          values="deploy/environments/${ENVIRONMENT}/values.yaml"
+          component="${IMAGE#pocketadvisor-}"
+          repository="$(yq ".${component}.image.repository" "${values}")"
+          digest="$(yq ".${component}.image.digest" "${values}")"
+          tag="$(yq '.image.tag' "${values}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || [[ ! "${tag}" =~ ^[0-9a-f]{40}$ ]] \
+            || [ -z "${repository}" ] || [ "${repository}" = "null" ]; then
+            echo "${values} holds no published release of ${IMAGE} (repository '${repository}', tag '${tag}', digest '${digest}'), so there is nothing to re-scan." >&2
+            exit 1
+          fi
+          {
+            echo "IMAGE_REPOSITORY=${repository}"
+            echo "IMAGE_DIGEST=${digest}"
+            echo "RELEASE_COMMIT=${tag}"
+          } >> "${GITHUB_ENV}"
+          echo "${ENVIRONMENT} runs ${repository}@${digest} (built from ${tag})."
+
+      - name: Log in to GitHub Container Registry
+        run: printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      # The digest says what the content is, the attestation says where it came from. An image that
+      # was not built by ci.yml of this repository from this commit of main is not scanned as if it
+      # were a release, it is an error.
+      - name: Verify the build provenance
+        run: >-
+          gh attestation verify "oci://${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
+          --repo "${GITHUB_REPOSITORY}"
+          --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/ci.yml"
+          --source-ref refs/heads/main
+          --source-digest "${RELEASE_COMMIT}"
+          --deny-self-hosted-runners
+
+      # Pulled by digest, so the content is the one that was verified. Saved as an archive and
+      # identified from the archive itself, exactly as the image scan of ci.yml does.
+      - name: Pull the image by digest and save it
+        run: |
+          docker pull "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
+          docker image tag "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" "${IMAGE}:rescan"
+          mkdir dist
+          docker image save --output "dist/${IMAGE}.tar" "${IMAGE}:rescan"
+          echo "IMAGE_ID=$(bash .github/scripts/image-config-digest.sh "dist/${IMAGE}.tar")" >> "${GITHUB_ENV}"
+          echo "ARCHIVE_SHA256=$(sha256sum "dist/${IMAGE}.tar" | cut --delimiter=' ' --fields=1)" >> "${GITHUB_ENV}"
+
+      - name: Install Trivy
+        run: bash .github/scripts/install-trivy.sh
+
+      # The same two results as in ci.yml: the inventory and the vulnerability report. Both are made
+      # from this archive today, with today's database, and kept as a run artifact, so a later
+      # advisory can be traced to the releases that contained the component.
+      - name: Inventory and vulnerability scan
+        run: |
+          mkdir -p "${REPORT_DIR}"
+          cache_dir="${RUNNER_TEMP}/trivy-cache"
+          archive="dist/${IMAGE}.tar"
+
+          trivy image --input "${archive}" --cache-dir "${cache_dir}" \
+            --format cyclonedx --output "${REPORT_DIR}/sbom.cdx.json"
+          trivy image --input "${archive}" --cache-dir "${cache_dir}" \
+            --scanners vuln --format json --exit-code 0 --output "${REPORT_DIR}/findings.json"
+          trivy version --cache-dir "${cache_dir}" --format json > "${REPORT_DIR}/scanner.json"
+
+          cp .github/security-policy.json "${REPORT_DIR}/policy.json"
+          jq --null-input \
+            --arg environment "${ENVIRONMENT}" \
+            --arg image "${IMAGE}" \
+            --arg reference "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            --arg image_id "${IMAGE_ID}" \
+            --arg archive_sha256 "${ARCHIVE_SHA256}" \
+            --arg release_commit "${RELEASE_COMMIT}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg scanned_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
+            '{environment: $environment, image: $image, reference: $reference, image_id: $image_id,
+              archive_sha256: $archive_sha256, release_commit: $release_commit,
+              run_id: $run_id, run_attempt: $run_attempt, scanned_at: $scanned_at}' \
+            > "${REPORT_DIR}/scan-context.json"
+
+      # Exit codes: 0 PASS, 1 BLOCK, 2 ERROR. BLOCK and ERROR both fail the job. The exceptions of
+      # the policy name the image (pocketadvisor-api), so one exception covers every environment
+      # that runs the same package version.
+      - name: Security gate
+        run: >-
+          python3 .github/scripts/security_gate.py
+          --report "${REPORT_DIR}/findings.json"
+          --scanner "${REPORT_DIR}/scanner.json"
+          --policy .github/security-policy.json
+          --artifact "${IMAGE}"
+          --expected-target "dist/${IMAGE}.tar"
+          --expected-image-id "${IMAGE_ID}"
+          --decision "${REPORT_DIR}/decision.json"
+          --summary "${GITHUB_STEP_SUMMARY}"
+
+      # Kept for failed runs too, because that is when the reports are needed most. The upload does
+      # not change the result of the gate.
+      - name: Keep the reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rescan-reports-${{ matrix.environment }}-${{ matrix.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.REPORT_DIR }}/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Log out of GitHub Container Registry
+        if: ${{ always() }}
+        run: docker logout ghcr.io

@@ -188,12 +188,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history of every branch, for the history scan below.
+          fetch-depth: 0
       - name: Install Trivy
         run: bash .github/scripts/install-trivy.sh
       # Scans the checked-out files of this commit (not the Git history). Trivy masks
       # the matched values in its output, so the log does not repeat a found secret.
       - name: Scan the source for secrets
         run: trivy fs --scanners secret --exit-code 1 --format table .
+      # Every file version that any commit of any fetched branch ever contained, scanned with the
+      # same Trivy rules. A secret that was committed and deleted again is not in the files above,
+      # but it is in every clone. Exit code 1: a secret was found, 2: the scan could not be done
+      # (for example a shallow clone). Both fail the job (README section 5.4).
+      - name: Scan the Git history for secrets
+        run: bash .github/scripts/scan-history-secrets.sh
+      # Negative control: a key that is committed and deleted again is invisible to the scan of the
+      # files and must be found by the history scan, and a clean history must pass.
+      - name: Check the history scan with a deleted key
+        run: bash .github/scripts/test-history-scan.sh
 
   chart-lint:
     name: Helm chart checks
@@ -892,6 +904,13 @@ jobs:
           kubectl_dev rollout status deployment/pocketadvisor-api --timeout 180s
           wait_healthy
           echo "The API pod was replaced and dev reports Healthy."
+      # Secret rotation: the token secrets of dev are replaced and the API restarted. The token of a
+      # login before the rotation must then be rejected (401) and a new login accepted (200), both
+      # on the same request, so neither result alone can pass by accident (README section 5.9).
+      - name: Rotate the token secrets of dev
+        env:
+          POSTGRES_PASSWORD: ci-dev-throwaway
+        run: bash .github/scripts/rotation-drill.sh
       # What explains a failed deployment: the objects, their events and the logs.
       - name: Collect diagnostics
         if: ${{ failure() }}
