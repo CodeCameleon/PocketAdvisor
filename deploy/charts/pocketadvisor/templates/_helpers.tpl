@@ -104,3 +104,25 @@ imagePullSecrets:
   {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+The termination grace period of the app pods: the drain plus the shutdown time, so the process
+always has rollout.shutdownSeconds left after the preStop sleep. The sum is computed instead of
+checked, because helm lint only logs a fail and would not reject a wrong combination.
+*/}}
+{{- define "pocketadvisor.terminationGracePeriodSeconds" -}}
+{{- add (int .Values.rollout.drainSeconds) (int .Values.rollout.shutdownSeconds) -}}
+{{- end -}}
+
+{{/*
+The preStop hook that keeps a terminating app pod serving until the Service stops routing to
+it. The native sleep action needs no shell, so it also works in the API image.
+*/}}
+{{- define "pocketadvisor.drainLifecycle" -}}
+{{- if gt (int .Values.rollout.drainSeconds) 0 -}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: {{ int .Values.rollout.drainSeconds }}
+{{- end -}}
+{{- end -}}
