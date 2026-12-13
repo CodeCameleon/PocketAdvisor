@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pocketadvisor.fullname" . }}-web
+  labels:
+    {{- include "pocketadvisor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+    app.kubernetes.io/version: {{ include "pocketadvisor.appImageTag" (dict "context" . "image" .Values.web.image) | quote }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  revisionHistoryLimit: {{ .Values.rollout.revisionHistoryLimit }}
+  minReadySeconds: {{ .Values.rollout.minReadySeconds }}
+  progressDeadlineSeconds: {{ .Values.rollout.progressDeadlineSeconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ .Values.rollout.maxSurge }}
+      maxUnavailable: {{ .Values.rollout.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "pocketadvisor.selectorLabels" (dict "context" . "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pocketadvisor.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+        app.kubernetes.io/version: {{ include "pocketadvisor.appImageTag" (dict "context" . "image" .Values.web.image) | quote }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "pocketadvisor.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        # The nginx user of the nginx-unprivileged base image.
+        runAsUser: 101
+        runAsGroup: 101
+      containers:
+        - name: web
+          image: {{ include "pocketadvisor.appImage" (dict "context" . "image" .Values.web.image) | quote }}
+          imagePullPolicy: {{ .Values.web.image.pullPolicy }}
+          securityContext:
+            {{- include "pocketadvisor.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            # Written into config.js and the Content-Security-Policy when the container starts
+            # (Frontend/nginx/40-pocketadvisor-runtime-config.sh), so every environment runs the same image.
+            - name: API_URL
+              value: {{ printf "%s/api" (trimSuffix "/" .Values.api.publicUrl) | quote }}
+          volumeMounts:
+            # The server configuration rendered at start-up.
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+            # config.js, rendered at start-up.
+            - name: runtime-config
+              mountPath: /usr/share/nginx/runtime
+            # The pid file and the temporary files of nginx-unprivileged.
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+      volumes:
+        - name: nginx-conf
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: runtime-config
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

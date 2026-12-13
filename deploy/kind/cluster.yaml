@@ -1,0 +1,34 @@
+# The local Kubernetes cluster of PocketAdvisor: kind create cluster --config deploy/kind/cluster.yaml
+#
+# One control-plane node that also runs the workloads. It is enough to learn and test the
+# deployment, but it is a single machine: it proves nothing about surviving a node failure.
+#
+# The node image is pinned by digest, as the kind release notes require: an image built
+# for another kind release may not work. kind v0.33.0 builds this image for Kubernetes 1.37.0.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: pocketadvisor
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    # The NodePort Services of the environments, published on the loopback address of the
+    # host only. Each environment has its own pair of ports (see deploy/environments).
+    extraPortMappings:
+      # dev: frontend and API
+      - containerPort: 30400
+        hostPort: 4300
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30500
+        hostPort: 5300
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      # staging: frontend and API
+      - containerPort: 30401
+        hostPort: 4301
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30501
+        hostPort: 5301
+        listenAddress: 127.0.0.1
+        protocol: TCP

@@ -1,0 +1,117 @@
+{{- $fullname := include "pocketadvisor.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "pocketadvisor.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+    app.kubernetes.io/version: {{ include "pocketadvisor.appImageTag" (dict "context" . "image" .Values.api.image) | quote }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  revisionHistoryLimit: {{ .Values.rollout.revisionHistoryLimit }}
+  minReadySeconds: {{ .Values.rollout.minReadySeconds }}
+  progressDeadlineSeconds: {{ .Values.rollout.progressDeadlineSeconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ .Values.rollout.maxSurge }}
+      maxUnavailable: {{ .Values.rollout.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "pocketadvisor.selectorLabels" (dict "context" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pocketadvisor.labels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+        app.kubernetes.io/version: {{ include "pocketadvisor.appImageTag" (dict "context" . "image" .Values.api.image) | quote }}
+    spec:
+      # The API never calls the Kubernetes API, so it gets no service account token.
+      automountServiceAccountToken: false
+      {{- include "pocketadvisor.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        # The app user of the aspnet base image.
+        runAsUser: 1654
+        runAsGroup: 1654
+        # Makes the mounted SecureStore files group-readable by the app user (mode 0440).
+        fsGroup: 1654
+      containers:
+        - name: api
+          image: {{ include "pocketadvisor.appImage" (dict "context" . "image" .Values.api.image) | quote }}
+          imagePullPolicy: {{ .Values.api.image.pullPolicy }}
+          securityContext:
+            {{- include "pocketadvisor.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: {{ .Values.api.environment | quote }}
+            - name: ConnectionStrings__DefaultHost
+              value: {{ printf "%s-db" $fullname | quote }}
+            - name: ConnectionStrings__DefaultPort
+              value: "5432"
+            - name: ConnectionStrings__DefaultDatabase
+              value: {{ .Values.database.name | quote }}
+            - name: SecureStore__StorePath
+              value: /run/secrets/pocketadvisor/secrets.bin
+            - name: SecureStore__KeyFilePath
+              value: /run/secrets/pocketadvisor/secrets.key
+            - name: Frontend__BaseUrl
+              value: {{ .Values.web.publicUrl | quote }}
+            - name: JsonWebToken__Issuer
+              value: {{ .Values.api.publicUrl | quote }}
+            - name: JsonWebToken__Audience
+              value: {{ .Values.web.publicUrl | quote }}
+            {{- with .Values.api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: secure-store
+              mountPath: /run/secrets/pocketadvisor
+              readOnly: true
+            # The runtime's diagnostic sockets and temporary files.
+            - name: tmp
+              mountPath: /tmp
+          # The API applies the database migrations before it starts listening, so the
+          # first start may take a while: up to 30 x 2 seconds before the container is restarted.
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          # /health includes the database check: an instance that cannot reach the database
+          # is taken out of the Service, but it is not restarted.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # /health/live runs no check, so only a process that stopped answering is restarted.
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+      volumes:
+        - name: secure-store
+          secret:
+            secretName: {{ .Values.api.secureStore.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: secrets.bin
+                path: secrets.bin
+              - key: secrets.key
+                path: secrets.key
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

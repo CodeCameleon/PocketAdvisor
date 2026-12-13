@@ -1,0 +1,33 @@
+# The dev environment: the namespace pocketadvisor-dev of the local Kind cluster
+# (deploy/kind/cluster.yaml). Installed with deploy/scripts/deploy.sh dev.
+#
+# It mirrors the local Docker Compose setup: Development mode with Swagger and the demo
+# data, reachable on http://localhost:4300 (frontend) and http://localhost:5300 (API).
+
+# The released version of both images. Switching the version of this environment means
+# changing this line (or passing --set image.tag=... for a one-off test).
+image:
+  tag: "0.4.0"
+
+api:
+  image:
+    # Built locally and loaded into the cluster with deploy/scripts/load-images.sh, so the
+    # node must never try to pull it from a registry.
+    repository: pocketadvisor-api
+    pullPolicy: Never
+  environment: Development
+  publicUrl: http://localhost:5300
+  service:
+    type: NodePort
+    # Mapped to 127.0.0.1:5300 by the Kind cluster.
+    nodePort: 30500
+
+web:
+  image:
+    repository: pocketadvisor-web
+    pullPolicy: Never
+  publicUrl: http://localhost:4300
+  service:
+    type: NodePort
+    # Mapped to 127.0.0.1:4300 by the Kind cluster.
+    nodePort: 30400
