@@ -106,15 +106,12 @@ imagePullSecrets:
 {{- end }}
 
 {{/*
-The termination grace period of the app pods. It must leave time for the process to shut
-down after the drain, so a value not greater than rollout.drainSeconds is rejected.
+The termination grace period of the app pods: the drain plus the shutdown time, so the process
+always has rollout.shutdownSeconds left after the preStop sleep. The sum is computed instead of
+checked, because helm lint only logs a fail and would not reject a wrong combination.
 */}}
 {{- define "pocketadvisor.terminationGracePeriodSeconds" -}}
-{{- $grace := int .Values.rollout.terminationGracePeriodSeconds -}}
-{{- if le $grace (int .Values.rollout.drainSeconds) -}}
-{{- fail "rollout.terminationGracePeriodSeconds must be greater than rollout.drainSeconds" -}}
-{{- end -}}
-{{- $grace -}}
+{{- add (int .Values.rollout.drainSeconds) (int .Values.rollout.shutdownSeconds) -}}
 {{- end -}}
 
 {{/*

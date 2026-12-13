@@ -137,6 +137,7 @@ rollout:
   # a moment after the termination starts. Without it, requests that still reach the old pod
   # during a release or rollback hang or are refused.
   drainSeconds: 5
-  # The time a pod gets in total to stop: the drain plus the graceful shutdown of the process
-  # (ASP.NET Core and nginx finish the requests in flight). Must be greater than drainSeconds.
-  terminationGracePeriodSeconds: 30
+  # The time the process gets after the drain to shut down gracefully (ASP.NET Core and nginx
+  # finish the requests in flight). The termination grace period of the pod is
+  # drainSeconds + shutdownSeconds, so the drain can never use up the shutdown time.
+  shutdownSeconds: 25

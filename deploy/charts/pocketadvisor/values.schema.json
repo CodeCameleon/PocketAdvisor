@@ -169,7 +169,7 @@
         "progressDeadlineSeconds",
         "revisionHistoryLimit",
         "drainSeconds",
-        "terminationGracePeriodSeconds"
+        "shutdownSeconds"
       ],
       "properties": {
         "maxSurge": { "type": ["integer", "string"] },
@@ -178,7 +178,7 @@
         "progressDeadlineSeconds": { "type": "integer", "minimum": 30 },
         "revisionHistoryLimit": { "type": "integer", "minimum": 1 },
         "drainSeconds": { "type": "integer", "minimum": 0, "maximum": 60 },
-        "terminationGracePeriodSeconds": { "type": "integer", "minimum": 1, "maximum": 300 }
+        "shutdownSeconds": { "type": "integer", "minimum": 1, "maximum": 240 }
       }
     }
   }
