@@ -2,18 +2,24 @@ name: ci
 
 # The pipeline: static checks, the backend and frontend unit tests, Dockerfile lint, Helm chart
 # checks, a single build of the images, and then, on exactly those images, the security scan, the
-# integration tests, which start the API image with its database and test it over HTTP, and a
-# deployment into a Kind cluster with the Helm chart (see README sections 5 and 6).
+# integration tests, which start the API image with its database and test it over HTTP, a
+# deployment into a Kind cluster with the Helm chart, and the same deployment reconciled by
+# Argo CD from this commit (see README sections 5, 6 and 7).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
 # purpose: the push run checks the head of dev, the pull request run checks the
 # merge commit of dev and main.
+#
+# The release workflow (release.yml) also starts this workflow by hand (workflow_dispatch) on
+# the branch of every release pull request it opens. A pull request opened with a workflow's
+# own token starts no workflow, so without this its required checks would never report.
 on:
   pull_request:
     branches: [main, dev]
   push:
     branches: [main, dev]
+  workflow_dispatch:
 
 # Every job only reads the repository, except publish (main only), which also gets the
 # package and attestation permissions of its own. No job uses repository secrets.
@@ -351,11 +357,13 @@ jobs:
           overwrite: true
 
   # ---------------------------------------------------------------------------
-  # Stage 3: three independent checks of the built archives. The image scan makes an
+  # Stage 3: four independent checks of the built archives. The image scan makes an
   # inventory and a vulnerability scan, then applies the security gate. The integration
   # tests start the API image with a database, smoke test it, then run the full suite.
   # The Kind deployment installs both images with the Helm chart into two environments
   # of a local cluster, then switches the version, rolls it back and replaces pods.
+  # The Argo CD job lets Argo CD reconcile the same two environments from this commit,
+  # then changes them by hand and checks that Argo CD reverts the drift.
   # ---------------------------------------------------------------------------
 
   image-scan:
@@ -652,21 +660,7 @@ jobs:
           path: dist/
       # The same identity checks as the other jobs, so the cluster runs exactly the built images.
       - name: Verify and load the archives
-        run: |
-          (cd dist && sha256sum --check --strict SHA256SUMS)
-          check() {
-            local image="$1" expected_sha256="$2" expected_id="$3" actual_sha256 image_id
-            actual_sha256="$(sha256sum "dist/${image}.tar" | cut --delimiter=' ' --fields=1)"
-            image_id="$(bash .github/scripts/image-config-digest.sh "dist/${image}.tar")"
-            if [ -z "${expected_sha256}" ] || [ "${actual_sha256}" != "${expected_sha256}" ] \
-              || [ -z "${expected_id}" ] || [ "${image_id}" != "${expected_id}" ]; then
-              echo "dist/${image}.tar is not the archive the build job reported." >&2
-              exit 1
-            fi
-            docker image load --input "dist/${image}.tar"
-          }
-          check pocketadvisor-api "${EXPECTED_API_SHA256}" "${EXPECTED_API_IMAGE_ID}"
-          check pocketadvisor-web "${EXPECTED_WEB_SHA256}" "${EXPECTED_WEB_IMAGE_ID}"
+        run: bash .github/scripts/load-candidate-images.sh
       # The same cluster definition as on a developer machine (README section 6.2).
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -683,10 +677,11 @@ jobs:
         run: |
           POSTGRES_PASSWORD=ci-dev-throwaway bash deploy/scripts/create-secrets.sh dev
           POSTGRES_PASSWORD=ci-staging-throwaway bash deploy/scripts/create-secrets.sh staging
+      # The environments pin published images. These are the candidates, loaded into the node.
       - name: Deploy dev
-        run: bash deploy/scripts/deploy.sh dev --set "image.tag=${APP_VERSION}"
+        run: bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set-string "image.tag=${APP_VERSION}"
       - name: Deploy staging
-        run: bash deploy/scripts/deploy.sh staging --set "image.tag=${APP_VERSION}"
+        run: bash deploy/scripts/deploy.sh staging --values deploy/kind/local-images.values.yaml --set-string "image.tag=${APP_VERSION}"
       # From the runner, through the port mappings of the cluster: the same path a browser takes.
       # Each environment answers on its own ports, and its frontend points to its own API.
       - name: Check both environments from outside the cluster
@@ -736,7 +731,7 @@ jobs:
             echo "dev runs $1 and reports Healthy."
           }
 
-          bash deploy/scripts/deploy.sh dev --set "image.tag=${next}"
+          bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set-string "image.tag=${next}"
           expect_version "${next}"
 
           revision="$(helm history pocketadvisor --kube-context "${KUBE_CONTEXT}" -n pocketadvisor-dev --output json \
@@ -798,15 +793,166 @@ jobs:
             echo "::endgroup::"
           done
 
+  argocd:
+    name: Argo CD sync
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # What the build job reported through its outputs (not read from the artifact).
+      EXPECTED_API_IMAGE_ID: ${{ needs.build.outputs.api_image_id }}
+      EXPECTED_WEB_IMAGE_ID: ${{ needs.build.outputs.web_image_id }}
+      EXPECTED_API_SHA256: ${{ needs.build.outputs.api_sha256 }}
+      EXPECTED_WEB_SHA256: ${{ needs.build.outputs.web_sha256 }}
+      APP_VERSION: ${{ github.sha }}
+      KUBE_CONTEXT: kind-pocketadvisor
+      GENERATE_SECURE_STORE: '1'
+      POSTGRES_USER: pocketadvisor_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The throwaway stores are created with a file-based C# program.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-images-${{ github.sha }}
+          path: dist/
+      - name: Verify and load the archives
+        run: bash .github/scripts/load-candidate-images.sh
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          config: deploy/kind/cluster.yaml
+          cluster_name: pocketadvisor
+          kubectl_version: v1.37.1
+          wait: 120s
+      - name: Load the images into the cluster
+        run: bash deploy/scripts/load-images.sh "${APP_VERSION}"
+      - name: Create the Secrets of dev and staging
+        run: |
+          POSTGRES_PASSWORD=ci-dev-throwaway bash deploy/scripts/create-secrets.sh dev
+          POSTGRES_PASSWORD=ci-staging-throwaway bash deploy/scripts/create-secrets.sh staging
+      # The pinned release, checked against its SHA-256, with the settings of deploy/argocd/install.
+      - name: Install Argo CD
+        run: bash deploy/scripts/install-argocd.sh
+      # The project and the Applications of deploy/argocd/apps, with two CI changes, printed
+      # below: Argo CD renders this commit instead of main (it fetches the commit from GitHub,
+      # the merge commit of a pull request too), and the candidate images loaded into the node
+      # replace the published images that the environments pin, with the same override file
+      # deploy.sh uses. Everything else (chart, environment values, sync policy, project
+      # restrictions, the PostSync smoke test) is exactly what runs on a developer's cluster.
+      - name: Create the Applications for this commit
+        run: |
+          # The expressions in single quotes are yq's, not the shell's.
+          # shellcheck disable=SC2016
+          for file in deploy/argocd/apps/*.yaml; do
+            echo "---"
+            yq '
+              (select(.kind == "Application") | .spec.source.targetRevision) = strenv(GITHUB_SHA) |
+              (select(.kind == "Application") | .spec.source.helm.valueFiles) += ["../../kind/local-images.values.yaml"] |
+              (select(.kind == "Application") | .spec.source.helm.parameters) = [{"name": "image.tag", "value": strenv(APP_VERSION), "forceString": true}]
+            ' "${file}"
+          done > "${RUNNER_TEMP}/applications.yaml"
+          yq 'select(.kind == "Application") | {"name": .metadata.name, "source": .spec.source}' "${RUNNER_TEMP}/applications.yaml"
+          kubectl --context "${KUBE_CONTEXT}" apply -f "${RUNNER_TEMP}/applications.yaml"
+      # Synced, Healthy and the last sync (with its PostSync smoke test) Succeeded, at this commit.
+      - name: Wait for both environments
+        run: |
+          bash deploy/scripts/wait-for-app.sh pocketadvisor-dev "${GITHUB_SHA}" 900
+          bash deploy/scripts/wait-for-app.sh pocketadvisor-staging "${GITHUB_SHA}" 900
+      - name: Check both environments from outside the cluster
+        run: |
+          for environment in dev staging; do
+            for component in api web; do
+              image="$(kubectl --context "${KUBE_CONTEXT}" -n "pocketadvisor-${environment}" get deployment "pocketadvisor-${component}" \
+                --output jsonpath='{.spec.template.spec.containers[0].image}')"
+              [ "${image}" = "pocketadvisor-${component}:${APP_VERSION}" ] \
+                || { echo "${environment} ${component} runs ${image}." >&2; exit 1; }
+            done
+          done
+          for api in http://localhost:5300 http://127.0.0.1:5301; do
+            [ "$(curl --fail --silent --show-error --max-time 10 "${api}/health")" = "Healthy" ] \
+              || { echo "${api}/health is not Healthy." >&2; exit 1; }
+          done
+          # The PostSync smoke test of the last sync, kept by its delete policy.
+          kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev logs pocketadvisor-smoke-test
+          echo "Both environments run the candidate images and report Healthy."
+      # Drift: changes made directly on the cluster are reverted to what Git describes (selfHeal),
+      # a changed field as well as a deleted object, without anyone running a command.
+      - name: Revert manual changes (self-heal)
+        run: |
+          kubectl_staging() { kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-staging "$@"; }
+          kubectl_dev() { kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev "$@"; }
+          wait_until() {
+            local description="$1"; shift
+            for _ in $(seq 1 60); do
+              if "$@"; then echo "${description}"; return 0; fi
+              sleep 3
+            done
+            echo "Timed out: ${description}" >&2
+            exit 1
+          }
+
+          kubectl_staging scale deployment/pocketadvisor-web --replicas 4
+          web_replicas() { [ "$(kubectl_staging get deployment pocketadvisor-web --output jsonpath='{.spec.replicas}')" = "2" ]; }
+          wait_until "Argo CD scaled staging web back to the 2 replicas of Git." web_replicas
+          kubectl_staging rollout status deployment/pocketadvisor-web --timeout 180s
+
+          old_uid="$(kubectl_dev get service pocketadvisor-web --output jsonpath='{.metadata.uid}')"
+          kubectl_dev delete service pocketadvisor-web --wait=true
+          service_back() {
+            local uid
+            uid="$(kubectl_dev get service pocketadvisor-web --output jsonpath='{.metadata.uid}' 2> /dev/null || true)"
+            [ -n "${uid}" ] && [ "${uid}" != "${old_uid}" ]
+          }
+          wait_until "Argo CD recreated the deleted dev web Service." service_back
+          curl --fail --silent --show-error --max-time 10 --retry 10 --retry-delay 3 --retry-all-errors \
+            --output /dev/null http://localhost:4300/config.js
+
+          bash deploy/scripts/wait-for-app.sh pocketadvisor-staging "${GITHUB_SHA}" 300
+          bash deploy/scripts/wait-for-app.sh pocketadvisor-dev "${GITHUB_SHA}" 300
+      # The project denies what the chart does not need: a Secret in an environment's source
+      # would not be applied. Checked on the live project, so a loosened whitelist fails here.
+      - name: Check the project restrictions
+        run: |
+          kinds="$(kubectl --context "${KUBE_CONTEXT}" -n argocd get appproject pocketadvisor \
+            --output jsonpath='{range .spec.namespaceResourceWhitelist[*]}{.kind}{"\n"}{end}')"
+          echo "Allowed kinds: $(tr '\n' ' ' <<< "${kinds}")"
+          if grep --quiet --line-regexp --fixed-strings Secret <<< "${kinds}"; then
+            echo "The pocketadvisor project allows Argo CD to manage Secrets." >&2
+            exit 1
+          fi
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          echo "::group::Applications"
+          kubectl --context "${KUBE_CONTEXT}" -n argocd get applications --output yaml || true
+          echo "::endgroup::"
+          echo "::group::Argo CD logs"
+          kubectl --context "${KUBE_CONTEXT}" -n argocd logs statefulset/argocd-application-controller --tail 200 || true
+          kubectl --context "${KUBE_CONTEXT}" -n argocd logs deployment/argocd-repo-server --tail 200 || true
+          echo "::endgroup::"
+          for namespace in pocketadvisor-dev pocketadvisor-staging; do
+            echo "::group::${namespace}"
+            kubectl --context "${KUBE_CONTEXT}" -n "${namespace}" get all --output wide || true
+            kubectl --context "${KUBE_CONTEXT}" -n "${namespace}" describe pods || true
+            kubectl --context "${KUBE_CONTEXT}" -n "${namespace}" get events --sort-by=.metadata.creationTimestamp || true
+            echo "::endgroup::"
+          done
+
   # ---------------------------------------------------------------------------
   # Stage 4: publish. Only a push to main, and only after the image scan, the security gate,
-  # the integration tests and the Kind deployment passed. The exact scanned archive is pushed to GitHub Container
-  # Registry by digest, and its build provenance and SBOM are attested (signed) for that digest.
+  # the integration tests, the Kind deployment and the Argo CD sync passed. The exact scanned
+  # archive is pushed to GitHub Container Registry by digest, and its build provenance and SBOM
+  # are attested (signed) for that digest. The release workflow (release.yml) takes it from there.
   # ---------------------------------------------------------------------------
 
   publish:
     name: Publish (${{ matrix.image }})
-    needs: [build, image-scan, integration-tests, kind-deploy]
+    needs: [build, image-scan, integration-tests, kind-deploy, argocd]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

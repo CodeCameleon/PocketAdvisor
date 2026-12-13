@@ -46,6 +46,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Scripts", "Scripts", "{AEBC
 		..\.github\scripts\install-trivy.sh = ..\.github\scripts\install-trivy.sh
 		..\.github\scripts\security_gate.py = ..\.github\scripts\security_gate.py
 		..\.github\scripts\test_security_gate.py = ..\.github\scripts\test_security_gate.py
+		..\.github\scripts\load-candidate-images.sh = ..\.github\scripts\load-candidate-images.sh
+		..\.github\scripts\release.yml = ..\.github\scripts\release.yml
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Integration Tests", "Integration Tests", "{C35E52D5-F363-4923-ACF0-2EF419EFA93B}"

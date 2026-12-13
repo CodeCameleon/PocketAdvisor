@@ -1,0 +1,246 @@
+name: release
+
+# Release management of the environments that Argo CD reconciles from main (README section 7).
+# This workflow never deploys anything itself. It changes the desired state, in a pull request
+# to main, and Argo CD applies it once a person has merged the pull request:
+#
+#   - After every successful CI run of a push to main (so after publish), it proposes the
+#     images of that commit for dev, if the application (Backend/ or Frontend/) changed since
+#     the release that dev runs. A commit that only changes documentation, the chart or the
+#     environments produces new images with the same content, so it proposes nothing.
+#   - Run by hand with environment "dev", it proposes the images of a given commit of main
+#     (empty: the latest one). Proposing an earlier commit is a rollback.
+#   - Run by hand with environment "staging", it promotes the release that dev runs: the same
+#     tag and digests, copied from dev's values file, not looked up again, so staging runs
+#     exactly the artifact that ran in dev.
+#
+# Before it proposes anything, it checks that both digests carry a build provenance attestation
+# that ci.yml of this repository signed, on a GitHub-hosted runner, for that commit of main.
+#
+# A pull request opened with the workflow's own token starts no workflow run, so the workflow
+# starts CI on the release branch itself (workflow_dispatch), which reports the required
+# checks of the pull request.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The environment to change
+        type: choice
+        options: [staging, dev]
+        default: staging
+      version:
+        description: >-
+          dev only: the commit of main (full SHA) whose published images dev should run.
+          Empty: the latest commit of main. staging always gets what dev runs.
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+# One release change per environment at a time, in the order they were started.
+concurrency:
+  group: release-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  propose:
+    name: Propose a release (${{ inputs.environment || 'dev' }})
+    # Automatic runs: only after a CI run of a push to main that succeeded, so publish ran.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write       # push the release branch
+      pull-requests: write  # open the pull request
+      actions: write        # start CI on the release branch
+      packages: read        # read the image manifests from GitHub Container Registry
+      attestations: read    # verify the build provenance of the digests
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      # The commit whose images to propose for dev. On an automatic run: the commit CI published.
+      REQUESTED_VERSION: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.version }}
+      AUTOMATIC: ${{ github.event_name == 'workflow_run' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The whole history of main, to check that a version is a commit of main and to compare it
+      # with the release an environment runs. The credentials are kept for the push below; no
+      # third-party code runs in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Log in to GitHub Container Registry
+        run: |
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          # Registry names are lower case, a repository owner's name may not be.
+          echo "IMAGE_BASE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "${GITHUB_ENV}"
+
+      # Decides the release: the commit, and the digest of each image. Writes skip=true when
+      # there is nothing to propose.
+      - name: Resolve the release
+        id: resolve
+        run: |
+          values="deploy/environments/${ENVIRONMENT}/values.yaml"
+          current="$(yq '.image.tag' "${values}")"
+          is_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$1^{commit}" 2> /dev/null; }
+          skip() { echo "$1"; echo "skip=true" >> "${GITHUB_OUTPUT}"; exit 0; }
+
+          if [ "${ENVIRONMENT}" = "staging" ]; then
+            if [ -n "${REQUESTED_VERSION}" ]; then
+              echo "staging is only promoted from dev, so it takes no version. Leave it empty." >&2
+              exit 1
+            fi
+            dev_values=deploy/environments/dev/values.yaml
+            version="$(yq '.image.tag' "${dev_values}")"
+            api_digest="$(yq '.api.image.digest' "${dev_values}")"
+            web_digest="$(yq '.web.image.digest' "${dev_values}")"
+            if ! is_commit "${version}" || [ -z "${api_digest}" ] || [ -z "${web_digest}" ]; then
+              echo "dev runs no published release yet (tag '${version}'), so there is nothing to promote." >&2
+              exit 1
+            fi
+          else
+            version="${REQUESTED_VERSION:-$(git rev-parse origin/main)}"
+            if ! [[ "${version}" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "${version}" origin/main; then
+              echo "'${version}' is not a full commit SHA of main. Only main is published." >&2
+              exit 1
+            fi
+            if [ "${AUTOMATIC}" = "true" ] && is_commit "${current}"; then
+              if git merge-base --is-ancestor "${version}" "${current}"; then
+                skip "dev already runs ${current}, which is ${version} or newer."
+              fi
+              if git diff --quiet "${current}" "${version}" -- Backend Frontend; then
+                skip "Backend/ and Frontend/ are the same in ${version} as in ${current}, the release dev runs."
+              fi
+            fi
+            for image in pocketadvisor-api pocketadvisor-web; do
+              digest="$(docker buildx imagetools inspect "${IMAGE_BASE}/${image}:${version}" --format '{{json .Manifest}}' \
+                | jq --raw-output '.digest')"
+              if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "${IMAGE_BASE}/${image}:${version} is not published (digest '${digest}')." >&2
+                exit 1
+              fi
+              if [ "${image}" = "pocketadvisor-api" ]; then api_digest="${digest}"; else web_digest="${digest}"; fi
+            done
+          fi
+
+          {
+            echo "values=${values}"
+            echo "current=${current}"
+            echo "version=${version}"
+            echo "api_digest=${api_digest}"
+            echo "web_digest=${web_digest}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "${ENVIRONMENT}: ${current:-(none)} -> ${version} (api ${api_digest}, web ${web_digest})"
+
+      # The digest says what the content is, the attestation says where it came from: signed by
+      # ci.yml of this repository, from this commit of main, on a GitHub-hosted runner. An image
+      # pushed by hand, or built from another branch, fails here.
+      - name: Verify the build provenance
+        if: ${{ steps.resolve.outputs.skip != 'true' }}
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          API_DIGEST: ${{ steps.resolve.outputs.api_digest }}
+          WEB_DIGEST: ${{ steps.resolve.outputs.web_digest }}
+        run: |
+          for reference in "pocketadvisor-api@${API_DIGEST}" "pocketadvisor-web@${WEB_DIGEST}"; do
+            gh attestation verify "oci://${IMAGE_BASE}/${reference}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/ci.yml" \
+              --source-ref refs/heads/main \
+              --source-digest "${VERSION}" \
+              --deny-self-hosted-runners
+          done
+
+      - name: Open the release pull request
+        if: ${{ steps.resolve.outputs.skip != 'true' }}
+        env:
+          VALUES: ${{ steps.resolve.outputs.values }}
+          CURRENT: ${{ steps.resolve.outputs.current }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          API_DIGEST: ${{ steps.resolve.outputs.api_digest }}
+          WEB_DIGEST: ${{ steps.resolve.outputs.web_digest }}
+        run: |
+          # Only these three lines change, edited in place so the comments and the layout stay
+          # (yq would drop the blank lines), as quoted strings: a commit SHA made of digits only
+          # would otherwise be read as a number. Then yq checks that the right keys got the values.
+          sed --in-place --regexp-extended \
+            -e "/^image:/,/^[a-z]/ s/^(  tag: ).*/\\1\"${VERSION}\"/" \
+            -e "/^api:/,/^[a-z]/ s/^(    digest: ).*/\\1\"${API_DIGEST}\"/" \
+            -e "/^web:/,/^[a-z]/ s/^(    digest: ).*/\\1\"${WEB_DIGEST}\"/" \
+            "${VALUES}"
+          written="$(yq '[.image.tag, .api.image.digest, .web.image.digest] | join(" ")' "${VALUES}")"
+          if [ "${written}" != "${VERSION} ${API_DIGEST} ${WEB_DIGEST}" ]; then
+            echo "${VALUES} does not have the expected shape; it holds: ${written}" >&2
+            exit 1
+          fi
+          if git diff --quiet -- "${VALUES}"; then
+            echo "${ENVIRONMENT} already runs ${VERSION} with these digests."
+            exit 0
+          fi
+          git diff -- "${VALUES}"
+
+          short="${VERSION:0:12}"
+          branch="release/${ENVIRONMENT}-${short}"
+          if [ "${ENVIRONMENT}" = "staging" ]; then
+            title="Promoted ${short} to staging."
+          else
+            title="Released ${short} to dev."
+          fi
+
+          body="${RUNNER_TEMP}/body.md"
+          {
+            echo "Changes the release of **${ENVIRONMENT}** in \`${VALUES}\`. Argo CD applies it after the merge."
+            echo
+            echo "| | Commit | API digest | Web digest |"
+            echo "|---|---|---|---|"
+            echo "| Now | \`${CURRENT:-none}\` | \`$(yq '.api.image.digest' <(git show "HEAD:${VALUES}"))\` | \`$(yq '.web.image.digest' <(git show "HEAD:${VALUES}"))\` |"
+            echo "| Proposed | \`${VERSION}\` | \`${API_DIGEST}\` | \`${WEB_DIGEST}\` |"
+            echo
+            echo "- Both digests carry a build provenance attestation signed by \`ci.yml\` for \`${VERSION}\` on \`refs/heads/main\` (verified by [this run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))."
+            if [ "${ENVIRONMENT}" = "staging" ]; then
+              echo "- The tag and the digests are copied from \`deploy/environments/dev/values.yaml\`: the artifact that runs in dev, not a rebuild."
+            fi
+            if [[ "${CURRENT}" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${CURRENT}^{commit}" 2> /dev/null; then
+              echo
+              echo "Application changes (\`Backend/\`, \`Frontend/\`) since \`${CURRENT:0:12}\`:"
+              echo
+              echo '```'
+              git log --no-merges --format='%h %s' "${CURRENT}..${VERSION}" -- Backend Frontend | head -n 50
+              echo '```'
+            fi
+            echo
+            echo "After the merge: \`bash deploy/scripts/wait-for-app.sh pocketadvisor-${ENVIRONMENT} <merge commit>\`."
+            echo "To roll back, revert this pull request's commit (or run the release workflow for dev with an earlier commit)."
+            echo "Database migrations are not rolled back: check them before reverting across one."
+          } > "${body}"
+          cat "${body}" >> "${GITHUB_STEP_SUMMARY}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "${branch}"
+          git commit --all --message "${title}"
+          git push --force origin "${branch}"
+
+          if [ -z "$(gh pr list --head "${branch}" --base main --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "${branch}" --title "${title}" --body-file "${body}"
+          else
+            echo "The pull request of ${branch} is already open; its branch was updated."
+          fi
+          # The required checks of the pull request (see the comment at the top).
+          gh workflow run ci.yml --ref "${branch}"
+
+      - name: Log out of GitHub Container Registry
+        if: ${{ always() }}
+        run: docker logout ghcr.io
