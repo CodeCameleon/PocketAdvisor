@@ -1,11 +1,12 @@
 name: ci
 
 # The pipeline: static checks, the backend and frontend unit tests, Dockerfile lint, Helm chart
-# checks, observability configuration checks, a single build of the images, and then,
+# checks, OpenTofu checks, observability configuration checks, a single build of the images, and then,
 # on exactly those images, the security scan, the integration tests, which start the
 # API image with its database and test it over HTTP, a deployment into a Kind cluster
 # with the Helm chart, and the same deployment reconciled by Argo CD from this
-# commit (see README sections 5, 6 and 7).
+# commit. Next to the build, the OpenTofu configuration provisions the local platform
+# from scratch (see README sections 5, 6, 7 and 9).
 
 # main is the release branch and dev is the working branch, so both are checked.
 # While a pull request from dev to main is open, a push to dev starts two runs on
@@ -328,13 +329,46 @@ jobs:
       - name: Check the dashboards against the rules and the runbooks
         run: python3 .github/scripts/check_observability.py
 
+  opentofu-static:
+    name: OpenTofu checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # validate evaluates the encryption block, which needs a passphrase. This one never encrypts
+      # anything: the job creates no state and no plan.
+      TF_VAR_state_passphrase: validate-only-not-a-secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      # The canonical formatting, checked without changing a file.
+      - name: Check the formatting
+        run: tofu fmt -check -recursive -diff deploy/opentofu
+      # Each stack with exactly the providers of its committed lock file (-lockfile=readonly fails
+      # on a missing or different one): references, types and arguments against the provider schemas.
+      # It does not reach a cluster: what a plan would do is checked by the opentofu job.
+      - name: Validate both stacks
+        run: |
+          for stack in deploy/opentofu/cluster deploy/opentofu/platform; do
+            echo "== ${stack}"
+            tofu -chdir="${stack}" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="${stack}" validate
+          done
+      - name: Install Trivy
+        run: bash .github/scripts/install-trivy.sh
+      # The same misconfiguration scan as the chart's. Findings of HIGH or CRITICAL severity fail the job.
+      - name: Scan the configurations for misconfigurations
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 --format table deploy/opentofu
+
   # ---------------------------------------------------------------------------
   # Stage 2: build each image once. Every later job uses these exact archives.
   # ---------------------------------------------------------------------------
 
   build:
     name: Build images
-    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests, observability-config]
+    needs: [backend-static, backend-unit-tests, frontend-static, frontend-unit-tests, dockerfile-lint, secret-scan, chart-lint, gate-tests, observability-config, opentofu-static]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The expected identity of each archive travels as job outputs, not inside the artifact.
@@ -938,8 +972,10 @@ jobs:
       EXPECTED_WEB_SHA256: ${{ needs.build.outputs.web_sha256 }}
       APP_VERSION: ${{ github.sha }}
       KUBE_CONTEXT: kind-pocketadvisor
-      GENERATE_SECURE_STORE: '1'
       POSTGRES_USER: pocketadvisor_ci
+      # The root Application follows main, and this job tests the commit: it creates its own
+      # Applications below instead.
+      TF_VAR_bootstrap_root_application: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -963,13 +999,16 @@ jobs:
           wait: 120s
       - name: Load the images into the cluster
         run: bash deploy/scripts/load-images.sh "${APP_VERSION}"
-      - name: Create the Secrets of dev and staging
-        run: |
-          POSTGRES_PASSWORD=ci-dev-throwaway bash deploy/scripts/create-secrets.sh dev
-          POSTGRES_PASSWORD=ci-staging-throwaway bash deploy/scripts/create-secrets.sh staging
-      # The pinned release, checked against its SHA-256, with the settings of deploy/argocd/install.
-      - name: Install Argo CD
-        run: bash deploy/scripts/install-argocd.sh
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      # Throwaway credentials and stores per environment, and the passphrase of this run's state.
+      - name: Prepare the inputs of the platform stack
+        run: bash .github/scripts/opentofu-ci-inputs.sh
+      # The namespaces, the Secrets and the pinned Argo CD release (its manifest checked against the
+      # reviewed SHA-256), with the platform stack: the same configuration a developer applies
+      # (README section 9). The plan is saved, its actions are printed, and exactly it is applied.
+      - name: Install Argo CD and the Secrets (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/platform
       # The project and the Applications of deploy/argocd/apps, with two CI changes, printed
       # below: Argo CD renders this commit instead of main (it fetches the commit from GitHub,
       # the merge commit of a pull request too), and the candidate images loaded into the node
@@ -1057,6 +1096,10 @@ jobs:
             echo "The pocketadvisor project allows Argo CD to manage Secrets." >&2
             exit 1
           fi
+      # After the syncs, the self-heal test and everything Argo CD wrote into the cluster, the
+      # platform stack still plans no change: OpenTofu and Argo CD do not manage the same objects.
+      - name: No OpenTofu changes after the syncs
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/platform
       - name: Collect diagnostics
         if: ${{ failure() }}
         run: |
@@ -1076,15 +1119,128 @@ jobs:
           done
 
   # ---------------------------------------------------------------------------
+  # The local platform, provisioned from scratch with OpenTofu on a clean runner, exactly as on a
+  # developer machine (README section 9): the Kind cluster, then Argo CD, the Secrets and the root
+  # Application. It needs no image of this run, so it runs next to the build.
+  # ---------------------------------------------------------------------------
+
+  opentofu:
+    name: OpenTofu provisioning
+    needs: opentofu-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KUBE_CONTEXT: kind-pocketadvisor
+      POSTGRES_USER: pocketadvisor_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The throwaway stores are created with a file-based C# program.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: Backend/global.json
+      - name: Install OpenTofu
+        run: bash .github/scripts/install-opentofu.sh
+      - name: Prepare the inputs of the platform stack
+        run: bash .github/scripts/opentofu-ci-inputs.sh
+      # Negative control: a field of cluster.yaml that the configuration does not translate must fail
+      # the plan instead of being dropped, otherwise the cluster would silently differ from the file.
+      - name: An untranslated cluster.yaml field is rejected
+        run: |
+          config="${RUNNER_TEMP}/cluster-with-networking.yaml"
+          log="${RUNNER_TEMP}/negative-plan.log"
+          cp deploy/kind/cluster.yaml "${config}"
+          printf 'networking:\n  disableDefaultCNI: true\n' >> "${config}"
+          tofu -chdir=deploy/opentofu/cluster init -input=false -lockfile=readonly > /dev/null
+          if tofu -chdir=deploy/opentofu/cluster plan -input=false -no-color -var "kind_config_file=${config}" > "${log}" 2>&1; then
+            cat "${log}"
+            echo "The plan accepted a cluster.yaml field it does not translate." >&2
+            exit 1
+          fi
+          # The message may be wrapped, so it is compared on one line.
+          if ! tr '\n' ' ' < "${log}" | tr -s ' ' | grep --quiet "does not translate: networking"; then
+            cat "${log}"
+            echo "The plan failed, but not because of the untranslated field." >&2
+            exit 1
+          fi
+          echo "Rejected as expected: networking"
+      - name: Create the cluster (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/cluster
+      # The cluster that exists, compared with the file it was declared in: the Kubernetes version of
+      # the pinned node image, and every port mapping on the loopback address it names.
+      - name: Check the cluster against cluster.yaml
+        run: |
+          kubectl --context "${KUBE_CONTEXT}" wait --for=condition=Ready node --all --timeout 120s
+          kubectl --context "${KUBE_CONTEXT}" get nodes --output wide
+          image="$(yq '.nodes[0].image' deploy/kind/cluster.yaml)"
+          expected_version="$(sed -E 's/^[^:]+:(v[0-9.]+)@.*$/\1/' <<< "${image}")"
+          version="$(kubectl --context "${KUBE_CONTEXT}" get nodes --output jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')"
+          [ "${version}" = "${expected_version}" ] \
+            || { echo "The node runs Kubernetes ${version}, cluster.yaml pins ${expected_version}." >&2; exit 1; }
+          ports="$(docker port pocketadvisor-control-plane)"
+          echo "${ports}"
+          count="$(yq '.nodes[0].extraPortMappings | length' deploy/kind/cluster.yaml)"
+          for index in $(seq 0 $((count - 1))); do
+            mapping=".nodes[0].extraPortMappings[${index}]"
+            expected="$(yq "${mapping}.containerPort" deploy/kind/cluster.yaml)/tcp -> $(yq "${mapping}.listenAddress" deploy/kind/cluster.yaml):$(yq "${mapping}.hostPort" deploy/kind/cluster.yaml)"
+            grep --quiet --line-regexp --fixed-strings "${expected}" <<< "${ports}" \
+              || { echo "Missing port mapping: ${expected}" >&2; exit 1; }
+          done
+          echo "The node runs ${version} and publishes the ${count} port mappings of cluster.yaml."
+      - name: No changes in a second plan of the cluster
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/cluster
+      - name: Provision the platform (OpenTofu)
+        run: bash .github/scripts/opentofu-apply.sh deploy/opentofu/platform
+      # The apply only shows that the objects exist. The root Application Synced and Healthy, after a
+      # successful sync, shows that Argo CD runs, reached the repository and took over deploy/argocd/apps
+      # of main. The environments are not waited for: they run the published images of main, which is
+      # not what this run tests (the argocd job deploys this commit's images).
+      - name: Wait for the root Application
+        run: bash deploy/scripts/wait-for-app.sh pocketadvisor-root "" 300
+      - name: No changes in a second plan of the platform
+        run: bash .github/scripts/opentofu-no-changes.sh deploy/opentofu/platform
+      # Drift: a Secret deleted by hand, outside OpenTofu. The next plan must find exactly that object
+      # and nothing else, and applying it must bring the cluster back to what the configuration says.
+      - name: Detect and correct drift
+        run: |
+          stack=deploy/opentofu/platform
+          kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev delete secret pocketadvisor-database
+          plan_rc=0
+          tofu -chdir="${stack}" plan -input=false -no-color -detailed-exitcode -out=drift.tfplan || plan_rc=$?
+          [ "${plan_rc}" = 2 ] || { echo "Expected a plan with changes (exit code 2), got ${plan_rc}." >&2; exit 1; }
+          changes="$(tofu -chdir="${stack}" show -json drift.tfplan \
+            | jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | "\(.change.actions | join(",")) \(.address)"')"
+          echo "${changes}"
+          [ "${changes}" = 'create kubernetes_secret_v1.database["dev"]' ] \
+            || { echo "The plan does not change exactly the deleted Secret." >&2; exit 1; }
+          tofu -chdir="${stack}" apply -input=false drift.tfplan
+          kubectl --context "${KUBE_CONTEXT}" -n pocketadvisor-dev get secret pocketadvisor-database
+          bash .github/scripts/opentofu-no-changes.sh "${stack}"
+      - name: Collect diagnostics
+        if: ${{ failure() }}
+        run: |
+          for stack in deploy/opentofu/cluster deploy/opentofu/platform; do
+            echo "::group::${stack} state"
+            tofu -chdir="${stack}" state list || true
+            echo "::endgroup::"
+          done
+          echo "::group::Cluster"
+          kubectl --context "${KUBE_CONTEXT}" get nodes,namespaces --output wide || true
+          kubectl --context "${KUBE_CONTEXT}" -n argocd get pods,applications --output wide || true
+          kubectl --context "${KUBE_CONTEXT}" -n argocd logs statefulset/argocd-application-controller --tail 200 || true
+          echo "::endgroup::"
+
+  # ---------------------------------------------------------------------------
   # Stage 4: publish. Only a push to main, and only after the image scan, the security gate,
-  # the integration tests, the Kind deployment and the Argo CD sync passed. The exact scanned
+  # the integration tests, the Kind deployment, the Argo CD sync and the OpenTofu provisioning passed. The exact scanned
   # archive is pushed to GitHub Container Registry by digest, and its build provenance and SBOM
   # are attested (signed) for that digest. The release workflow (release.yml) takes it from there.
   # ---------------------------------------------------------------------------
 
   publish:
     name: Publish (${{ matrix.image }})
-    needs: [build, image-scan, integration-tests, kind-deploy, argocd]
+    needs: [build, image-scan, integration-tests, kind-deploy, argocd, opentofu]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

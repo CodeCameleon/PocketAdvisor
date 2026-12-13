@@ -13,6 +13,7 @@
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Kubernetes: Kind + Helm](https://img.shields.io/badge/Kubernetes-Kind%20%2B%20Helm-326CE5?logo=kubernetes&logoColor=white)
 ![GitOps: Argo CD](https://img.shields.io/badge/GitOps-Argo%20CD-EF7B4D?logo=argo&logoColor=white)
+![IaC: OpenTofu](https://img.shields.io/badge/IaC-OpenTofu-FFDA18?logo=opentofu&logoColor=black)
 ![Observability: Prometheus + Grafana + Loki](https://img.shields.io/badge/observability-Prometheus%20%2B%20Grafana%20%2B%20Loki-E6522C?logo=prometheus&logoColor=white)
 
 ![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
@@ -26,7 +27,8 @@ A personal finance management web app for tracking income, expenses, and transfe
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 26 and npm 11+](https://nodejs.org) (the version is in `Frontend/.nvmrc`, so `nvm use` or `fnm use` in `Frontend/` picks it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
-- For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell. Argo CD ([7](#7-continuous-delivery-with-argo-cd-gitops)) is installed into the cluster by a script and needs no local tool of its own
+- For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell. Argo CD ([7](#7-continuous-delivery-with-argo-cd-gitops)) is installed into the cluster and needs no local tool of its own
+- For the infrastructure as code ([9](#9-infrastructure-as-code-opentofu)): [OpenTofu](https://opentofu.org/docs/intro/install/) 1.12
 
 ---
 
@@ -385,7 +387,10 @@ dockerfile-lint     ─┼─ build ───┤
 secret-scan         ─┤           ├─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
 chart-lint          ─┤           │
 gate-tests          ─┤           └─ argocd (Argo CD syncs dev + staging from this commit ─ smoke test ─ self-heal)
-observability-config─┘
+observability-config─┤
+opentofu-static     ─┘
+
+opentofu-static ─── opentofu (cluster ─ platform ─ root Application ─ second plan: no changes ─ drift)
 ```
 
 | Job | What it checks | Local equivalent |
@@ -399,19 +404,21 @@ observability-config─┘
 | `chart-lint` | The Helm chart with the values of every environment: `helm lint` (including `values.schema.json`), the rendered manifests strictly against the Kubernetes 1.37 API schemas (kubeconform), negative controls that the schema must reject, and a Trivy misconfiguration scan of the chart. | [6.6](#66-checks) |
 | `gate-tests` | The security gate and the observability consistency check themselves, with synthetic inputs ([5.3](#53-image-scan-and-security-gate), [8.4](#84-checks)). | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` |
 | `observability-config` | The Prometheus configuration, the SLI recording rules and alerts against synthetic series (`promtool test rules`), the Loki and Alloy configuration, all with the images of `docker-compose.yml`, and that the dashboards only query existing recording rules and link to existing runbooks. | [8.4](#84-checks) |
+| `opentofu-static` | Both OpenTofu stacks: `tofu fmt -check`, `tofu validate` with exactly the providers of the committed lock files, and a Trivy misconfiguration scan. | [9.7](#97-evidence-in-ci) |
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
 | `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. Last, it rotates the token secrets of `dev` and checks that a token from before the rotation is rejected and a new login is accepted ([5.9](#59-secret-management-and-rotation)). | [6](#6-kubernetes-kind-and-helm) |
-| `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release with `deploy/scripts/install-argocd.sh`, and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
+| `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release and the Secrets of both environments with the platform stack of OpenTofu (without the root Application), and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. Last, a new plan of the platform stack must find nothing to change. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
+| `opentofu` | Provisions the local platform from scratch with OpenTofu, as on a developer machine: rejects an untranslated `cluster.yaml` field (negative control), creates the cluster from a saved plan and compares it with `cluster.yaml`, applies the platform with the root Application and waits until it is Synced and Healthy, checks that a second plan of each stack finds no changes, and deletes a Secret by hand to check that the next plan finds exactly that drift and its apply corrects it. It needs no image, so it runs next to the build. | [9](#9-infrastructure-as-code-opentofu) |
 | `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy, together with the observability stack of section 8. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. Afterwards it checks the telemetry of the run: Prometheus scrapes the API and every rule evaluates, the SLIs have values, Loki has the request log, and Grafana provisioned the dashboards. | [2.8](#28-integration-tests), [8](#8-observability) |
 
-The first nine jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first ten jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. The OpenTofu provisioning only needs the OpenTofu checks, so it runs next to the build. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
 Besides the pipeline, the `security-rescan` workflow ([5.8](#58-scheduled-re-scan-of-the-running-releases)) checks the releases that `dev` and `staging` run against the current vulnerability database every day.
 
 The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub, API and observability containers.
 
-A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, that both images can be deployed with the Helm chart, upgraded and rolled back, and that Argo CD can reconcile both environments from the commit and keeps them in that state. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
+A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, that both images can be deployed with the Helm chart, upgraded and rolled back, that Argo CD can reconcile both environments from the commit and keeps them in that state, and that the local platform can be provisioned from scratch with OpenTofu, converges (a second plan finds nothing to change) and corrects drift. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
 ### 5.2 Build once, scan the same artifact
 
@@ -507,7 +514,7 @@ If a real secret is ever found, first revoke or rotate it at the service that is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Helm chart checks`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)`, `Integration tests`, `Kind deployment` and `Argo CD sync`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Helm chart checks`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)`, `Integration tests`, `Kind deployment`, `Argo CD sync`, `OpenTofu checks` and `OpenTofu provisioning`.
 
 ### 5.7 Publishing and attestations
 
@@ -557,7 +564,7 @@ Limits: it checks the releases that Git describes, not what runs in someone's lo
 How each stage of the life cycle is handled:
 
 - **Create**: `secrets.bin` holds only values the application needs; the token secrets are random (`openssl rand -base64 48`). Every environment should have its own store ([6.3](#63-create-the-secrets)).
-- **Hand over**: `secrets.key` goes through a secure out-of-band channel, never through Git, a chat or a CI artifact. The Secrets of the cluster are piped to `kubectl` on stdin, so no value appears on a command line or in a file. Argo CD may not manage Secrets (checked in CI, [7](#7-continuous-delivery-with-argo-cd-gitops)).
+- **Hand over**: `secrets.key` goes through a secure out-of-band channel, never through Git, a chat or a CI artifact. On the cluster that OpenTofu manages, the Secrets are inputs of the platform stack and are stored only in its encrypted state ([9.4](#94-state-encryption-and-locks)); `create-secrets.sh` pipes them to `kubectl` on stdin, so no value appears on a command line or in a file. Argo CD may not manage Secrets (checked in CI, [7](#7-continuous-delivery-with-argo-cd-gitops)).
 - **Use**: the images contain no secret (the `.dockerignore` of the backend excludes `secrets.bin`, `*.key` and `.env` from the build context); the store and its key are mounted at runtime, and the image scan would show a key file in a layer.
 - **Rotate and revoke**: below.
 - **Detect**: the secret scan of the files and of the whole history ([5.4](#54-secret-scan)).
@@ -568,7 +575,7 @@ How each stage of the life cycle is handled:
 SecureStore --store ./secrets.bin --keyfile ./secrets.key set "TokenSecrets:JsonWeb" "$(openssl rand -base64 48)"
 ```
 
-The same for the other token secrets. The effects: a new `JsonWeb` secret invalidates every issued JWT immediately (clients refresh them with their refresh token cookie); a new `Refresh` secret makes every stored refresh token hash unmatchable, so every user has to log in again; a new `EmailVerification` or `PasswordReset` secret invalidates the links already sent. Then, for each environment: commit the changed `secrets.bin` in a pull request, run `bash deploy/scripts/create-secrets.sh <environment>`, and restart the API (`kubectl --context kind-pocketadvisor -n pocketadvisor-<environment> rollout restart deployment/pocketadvisor-api`), because a running pod does not read a changed Secret. Finish with the check of both sides: a token from before the rotation must be rejected (401) and a new login must work (200). A new token that works is not enough, because a rotation that changed nothing would pass too.
+The same for the other token secrets. The effects: a new `JsonWeb` secret invalidates every issued JWT immediately (clients refresh them with their refresh token cookie); a new `Refresh` secret makes every stored refresh token hash unmatchable, so every user has to log in again; a new `EmailVerification` or `PasswordReset` secret invalidates the links already sent. Then, for each environment: commit the changed `secrets.bin` in a pull request, replace the Secret (with a plan and apply of the platform stack on the cluster OpenTofu manages, [9.5](#95-changes); with `bash deploy/scripts/create-secrets.sh <environment>` on a cluster prepared by hand), and restart the API (`kubectl --context kind-pocketadvisor -n pocketadvisor-<environment> rollout restart deployment/pocketadvisor-api`), because a running pod does not read a changed Secret. Finish with the check of both sides: a token from before the rotation must be rejected (401) and a new login must work (200). A new token that works is not enough, because a rotation that changed nothing would pass too.
 
 **Other secrets.** The Resend key: create a new key at Resend, put it in the store, restart the API, then revoke the old key at Resend. The database password has to change in three places that must agree: in PostgreSQL (`ALTER USER`), in the store and in the `pocketadvisor-database` Secret, so plan a short interruption.
 
@@ -582,7 +589,7 @@ Vulnerabilities in the application are reported as described in [SECURITY.md](SE
 
 Besides Docker Compose, the application can run in a local Kubernetes cluster, installed with a Helm chart. Each environment is a separate release in its own namespace, with its own database, Secrets, configuration and ports, and it pins the release it runs in Git.
 
-This section installs the environments by hand, with `helm` through `deploy/scripts/deploy.sh`. That is what CI does on its throwaway cluster, and it is the way to try out locally built images. On a cluster where Argo CD manages the environments ([7](#7-continuous-delivery-with-argo-cd-gitops)), the environments follow `main` and `deploy.sh` refuses to touch them, so the cluster, the images and the Secrets are prepared as below (6.1 to 6.3), but the deployment, the version switch and the rollback go through Git instead.
+This section installs the environments by hand, with `helm` through `deploy/scripts/deploy.sh`. That is what CI does on its throwaway cluster, and it is the way to try out locally built images. On a cluster where Argo CD manages the environments ([7](#7-continuous-delivery-with-argo-cd-gitops)), the environments follow `main` and `deploy.sh` refuses to touch them: there the cluster, Argo CD and the Secrets are provisioned with OpenTofu ([9](#9-infrastructure-as-code-opentofu)), and the deployment, the version switch and the rollback go through Git.
 
 | Path | Content |
 |---|---|
@@ -590,7 +597,7 @@ This section installs the environments by hand, with `helm` through `deploy/scri
 | `deploy/charts/pocketadvisor/` | The chart: the API and web Deployments, the PostgreSQL StatefulSet with its persistent volume, the Services, a NetworkPolicy and a `helm test` smoke test. `values.yaml` holds the defaults, `values.schema.json` validates every value before rendering. |
 | `deploy/environments/<name>/values.yaml` | What differs per environment: the release it runs (the published images, by commit and digest), the ASP.NET Core environment, the addresses and the ports. |
 | `deploy/kind/local-images.values.yaml` | An override for `deploy.sh`: the locally built images loaded into the node, instead of the published ones the environment pins. |
-| `deploy/scripts/` | `load-images.sh`, `create-secrets.sh` and `deploy.sh`, used the same way locally and in CI (and the Argo CD scripts of section 7). Every command names the `kind-pocketadvisor` context explicitly, so the scripts never act on another cluster. |
+| `deploy/scripts/` | `load-images.sh`, `create-secrets.sh` and `deploy.sh`, used the same way locally and in CI (and `wait-for-app.sh` of section 7). Every command names the `kind-pocketadvisor` context explicitly, so the scripts never act on another cluster. |
 
 | Environment | Namespace | Frontend | API | Configuration |
 |---|---|---|---|---|
@@ -605,6 +612,8 @@ The ports do not overlap with Docker Compose (`4200`, `5078`, `5432`), so both c
 kind create cluster --config deploy/kind/cluster.yaml
 kubectl --context kind-pocketadvisor get nodes
 ```
+
+This is the manual way, the one CI uses for its throwaway clusters. The cluster stack of OpenTofu creates the same cluster from the same file ([9](#9-infrastructure-as-code-opentofu)), and it is the way for the cluster that Argo CD manages.
 
 The cluster is a single node inside Docker. It shows how the deployment, the probes, the rollouts and the persistent volume behave, but three pods on one node still depend on that one machine, so it proves nothing about surviving a node failure.
 
@@ -629,6 +638,8 @@ The chart refers to two Secrets by name and never contains secret values. They a
 bash deploy/scripts/create-secrets.sh dev
 bash deploy/scripts/create-secrets.sh staging
 ```
+
+On the cluster that OpenTofu manages, the platform stack owns these two Secrets ([9.5](#95-changes)): change them there, not with this script, otherwise the next apply puts the old values back.
 
 - `pocketadvisor-database`: the database username and password. By default they are read from `POSTGRES_USER` and `POSTGRES_PASSWORD` of `.env`, and they must match the credentials in the SecureStore.
 - `pocketadvisor-secure-store`: `secrets.bin` and `secrets.key` of the backend ([2.2](#22-obtain-the-key-file-existing-store) / [2.3](#23-create-your-own-store-independent-setup-only)), or other files given in `SECURE_STORE` and `SECURE_KEY`.
@@ -718,10 +729,10 @@ The environments of section 6 can also be managed by [Argo CD](https://argo-cd.r
 
 | Path | Content |
 |---|---|
-| `deploy/argocd/install/` | The Argo CD installation: the namespace and the settings (`argocd-cm.yaml`) applied on top of the upstream manifest of one pinned release. |
-| `deploy/argocd/bootstrap/` | The root Application and its project, the only two objects applied by hand. The root Application reconciles `deploy/argocd/apps` from `main`. |
+| `deploy/argocd/install/` | The namespace of Argo CD and its settings (`argocd-cm.yaml`), applied by OpenTofu together with the upstream manifest of one pinned release (`deploy/opentofu/platform/argocd.tf`). |
+| `deploy/argocd/bootstrap/` | The root Application and its project, the only two Argo CD objects that are not reconciled from Git; OpenTofu applies them. The root Application reconciles `deploy/argocd/apps` from `main`. |
 | `deploy/argocd/apps/` | The `pocketadvisor` project and one Application per environment, so adding or changing an environment is a pull request as well. |
-| `deploy/scripts/install-argocd.sh`, `bootstrap-gitops.sh`, `wait-for-app.sh` | Install (or upgrade) Argo CD, hand the environments over to it, and wait for a sync with its result. |
+| `deploy/opentofu/platform/`, `deploy/scripts/wait-for-app.sh` | Install (or upgrade) Argo CD and hand the environments over to it, with OpenTofu ([9](#9-infrastructure-as-code-opentofu)); wait for a sync with its result. |
 | `.github/workflows/release.yml` | Release management: proposes new releases and promotions as pull requests (7.4). |
 
 Each step has one owner, and none of them does the next one's job:
@@ -736,16 +747,15 @@ Each step has one owner, and none of them does the next one's job:
 
 ### 7.1 Set up
 
-On a new cluster (6.1), with the Secrets of both environments (6.3), which are the one input that never comes from Git:
+The cluster, Argo CD, the Secrets of both environments (the one input that never comes from Git) and the root Application are provisioned with the two OpenTofu stacks, as described in [9.2](#92-set-up). The platform stack applies the root Application only after Argo CD runs and both environments have their Secrets. Then wait until the root and both environments are Synced and Healthy:
 
 ```bash
-kind create cluster --config deploy/kind/cluster.yaml
-bash deploy/scripts/create-secrets.sh dev
-bash deploy/scripts/create-secrets.sh staging
-bash deploy/scripts/bootstrap-gitops.sh
+bash deploy/scripts/wait-for-app.sh pocketadvisor-root
+bash deploy/scripts/wait-for-app.sh pocketadvisor-dev
+bash deploy/scripts/wait-for-app.sh pocketadvisor-staging
 ```
 
-`bootstrap-gitops.sh` refuses to start while a Secret is missing. It installs Argo CD with `install-argocd.sh`, applies the root Application and waits until the root and both environments are Synced and Healthy. To open the UI:
+To open the UI:
 
 ```bash
 kubectl --context kind-pocketadvisor -n argocd port-forward service/argocd-server 8443:443
@@ -754,7 +764,7 @@ kubectl --context kind-pocketadvisor -n argocd get secret argocd-initial-admin-s
 
 Then open `https://localhost:8443` and log in as `admin` (the certificate is self-signed). The environments are reachable on the same addresses as in section 6. The nodes pull the published images from GitHub Container Registry, so the packages must be public or the environment needs a pull Secret (6.2). An environment whose values file does not pin a release yet (empty tag and digests) stays Degraded until its first release pull request is merged (7.4).
 
-`install-argocd.sh` installs Argo CD v3.6.6 from the commit its tag pointed to and checks the manifest's SHA-256 before anything is applied, so a moved tag or a changed download cannot change what gets installed. Running it again changes nothing, and upgrading Argo CD means changing the version, the commit and the checksum in the script together, in a reviewed commit. Argo CD does not manage itself here: its own installation is that script, not an Application.
+The platform stack installs Argo CD v3.6.6 from the commit its tag pointed to and checks the manifest's SHA-256 before anything is applied, so a moved tag or a changed download cannot change what gets installed: a different manifest fails the plan. Planning again changes nothing, and upgrading Argo CD means changing the version, the commit and the checksum in `deploy/opentofu/platform/argocd.tf` together, in a reviewed commit ([9.5](#95-changes)). Argo CD does not manage itself here: its own installation belongs to OpenTofu, not to an Application.
 
 ### 7.2 How Argo CD applies a change
 
@@ -812,13 +822,13 @@ The workflow needs one repository setting: *Settings > Actions > General > Workf
 
 ### 7.5 Evidence in CI
 
-The `argocd` job of CI ([5.1](#51-jobs)) runs this section on every pull request and push, on the images built by that run: it installs the pinned Argo CD into a fresh Kind cluster, creates the project and the Applications of `deploy/argocd/apps` with only the revision (this commit instead of `main`) and the images (the built ones instead of the published ones) changed, and waits with `wait-for-app.sh` until both environments are Synced and Healthy at that commit and the smoke test passed. Then it scales the staging frontend to four replicas and deletes the dev frontend's Service by hand, and checks that Argo CD scales it back to the two replicas of Git and recreates the Service, without anyone running a command. It also fails if the project allows Secrets. The root Application is not part of the test, because it follows `main` by design.
+The `argocd` job of CI ([5.1](#51-jobs)) runs this section on every pull request and push, on the images built by that run: it installs the pinned Argo CD and the Secrets into a fresh Kind cluster with the platform stack of OpenTofu, creates the project and the Applications of `deploy/argocd/apps` with only the revision (this commit instead of `main`) and the images (the built ones instead of the published ones) changed, and waits with `wait-for-app.sh` until both environments are Synced and Healthy at that commit and the smoke test passed. Then it scales the staging frontend to four replicas and deletes the dev frontend's Service by hand, and checks that Argo CD scales it back to the two replicas of Git and recreates the Service, without anyone running a command. It also fails if the project allows Secrets, and if a new plan of the platform stack finds anything to change after all of this. The root Application is not part of this job, because it follows `main` by design; the `opentofu` job checks the hand-over to it ([9.7](#97-evidence-in-ci)).
 
 ### 7.6 Limits and clean-up
 
 - The chart and the values files are read from `main` by both environments. A chart change therefore reaches dev and staging with the same merge. Only the images go through dev first. CI (the Kind deployment and the Argo CD sync job) tests a chart change on both environments before the merge.
 - Argo CD polls GitHub, so a merged change takes up to about 90 seconds to be noticed. A webhook would need the cluster to be reachable from GitHub.
-- The cluster is a single Kind node with a single Argo CD instance, without high availability or backups of its own. Its state can be rebuilt at any time from Git with `bootstrap-gitops.sh`, apart from the Secrets and the data in the database volumes.
+- The cluster is a single Kind node with a single Argo CD instance, without high availability or backups of its own. Its state can be rebuilt at any time from Git with the two OpenTofu stacks ([9](#9-infrastructure-as-code-opentofu)), apart from the data in the database volumes; the Secrets come from the inputs of the platform stack.
 
 To stop Argo CD from managing an environment, delete the root Application first (otherwise it recreates the others from Git), then the environment's Application: the workloads keep running. They still carry Argo CD's tracking annotation, so `deploy.sh` keeps refusing until they are deleted with `kubectl delete deployment,statefulset,service,networkpolicy -l app.kubernetes.io/part-of=pocketadvisor` in that namespace. The volume claim and the Secrets stay. Deleting the namespace deletes the environment with its data:
 
@@ -827,6 +837,8 @@ kubectl --context kind-pocketadvisor -n argocd delete application pocketadvisor-
 kubectl --context kind-pocketadvisor delete namespace pocketadvisor-dev     # deletes the data and the Secrets
 kubectl --context kind-pocketadvisor delete namespace argocd                # removes Argo CD (the CRDs stay)
 ```
+
+On the cluster that OpenTofu manages, the root Application, the namespaces and Argo CD belong to the platform stack: the next plan proposes to create them again. Removing them for good is a change of the configuration ([9.5](#95-changes)).
 
 ## 8. Observability
 
@@ -905,3 +917,139 @@ The `integration-tests` CI job ([5.1](#51-jobs)) runs the stack next to the imag
 ### 8.5 Limits
 
 The stack runs with Docker Compose on the developer machine. The Kubernetes environments of [6](#6-kubernetes-kind-and-helm) declare the metrics port of the API pod (`metrics`, 9464), but no Prometheus runs in the Kind cluster, so they are not observed yet. There is no Alertmanager: the alerts are visible in Prometheus and on the SLO dashboard, but they are not delivered anywhere. Both are listed with the other limits in [Documentation/OBSERVABILITY.md](Documentation/OBSERVABILITY.md).
+
+## 9. Infrastructure as code (OpenTofu)
+
+The platform the environments run on is declared in [OpenTofu](https://opentofu.org) under `deploy/opentofu`, and created, changed and checked with a plan and an apply instead of a sequence of commands: the Kind cluster, Argo CD, the namespaces and Secrets of the environments, and the hand-over to Argo CD. What runs on that platform (the workloads and their versions) stays with Git and Argo CD ([7](#7-continuous-delivery-with-argo-cd-gitops)).
+
+| Path | Content |
+|---|---|
+| `deploy/opentofu/cluster/` | The cluster stack: the Kind cluster, translated from `deploy/kind/cluster.yaml`. |
+| `deploy/opentofu/platform/` | The platform stack: Argo CD (`argocd.tf`), the namespaces and Secrets of the environments (`environments.tf`), the root Application (`bootstrap.tf`), and the check of the target cluster (`target.tf`). |
+| `deploy/opentofu/*/.terraform.lock.hcl` | The exact provider releases and their checksums, committed. |
+| `deploy/opentofu/platform/secrets.auto.tfvars.example` | The template of the secret inputs. The filled-in copy is git-ignored. |
+| `.github/scripts/install-opentofu.sh`, `opentofu-*.sh` | The pinned OpenTofu release of CI, and the plan, apply and check steps of the CI jobs. |
+
+### 9.1 What OpenTofu manages, and what it does not
+
+Every object has exactly one owner. Two tools that both write an object would undo each other's changes, and each would report the other's change as drift.
+
+| Layer | Owner | Declared in |
+|---|---|---|
+| The Kind cluster: node, pinned node image, port mappings | OpenTofu, cluster stack | `deploy/kind/cluster.yaml` |
+| Argo CD: the pinned release and its settings | OpenTofu, platform stack | `platform/argocd.tf`, `deploy/argocd/install/` |
+| The namespace and the two Secrets of each environment | OpenTofu, platform stack | `platform/environments.tf`; the values are inputs, never in Git |
+| The root Application and its project | OpenTofu, platform stack | `deploy/argocd/bootstrap/` |
+| The environments' project and Applications, the workloads and the versions they run | Argo CD, from `main` | `deploy/argocd/apps/`, the chart, `deploy/environments/` |
+| The images | CI ([5](#5-continuous-integration)) | |
+| The data in the database volumes | Nobody: there is no backup yet ([6.7](#67-data-and-clean-up)) | |
+
+Argo CD never writes what OpenTofu manages: its projects do not allow Secrets, and `CreateNamespace` only creates a namespace that does not exist yet. CI checks the boundary from the other side: after Argo CD synced both environments and reverted the manual changes of the self-heal test, a new plan of the platform stack must find nothing to change ([9.7](#97-evidence-in-ci)).
+
+The decisions behind the layout:
+
+- **A local cluster, not a cloud account.** The system serves a single user, and the environments already run in Kind. A cloud account would add costs, a second set of credentials and a target that is always on, without changing what the configuration shows. Only the cluster stack knows that the cluster is Kind; the platform stack talks to Kubernetes through its API alone, so for a managed cluster only the cluster stack (and the backend of the state, [9.4](#94-state-encryption-and-locks)) would change. The decision is worth revisiting once the application has to be reachable from outside the developer machine.
+- **Two stacks with two states.** The providers of the platform stack need a running cluster already at plan time: they read its nodes (`target.tf`) and the objects of Argo CD. Configured from a cluster created in the same stack, they would have no target in the first plan. Separate states also separate the consequences: a new Argo CD pin cannot plan a replacement of the cluster, and the state of the cluster holds only its admin credentials, while the application secrets are only in the state of the platform. The two stacks are connected by the context name `kind-pocketadvisor` alone, and `target.tf` checks that the nodes behind that name are the nodes of this cluster, because a context is only a label in the kubeconfig.
+- **`cluster.yaml` stays the one description of the cluster.** The cluster stack reads it with `yamldecode`, so the cluster of a developer and the throwaway clusters of CI (`helm/kind-action`, from the same file) cannot drift apart. A field the stack does not translate fails the plan instead of being dropped (a precondition, tested in CI).
+- **Argo CD from the pinned upstream manifest**, with the same pin as before (version, commit, SHA-256), not from a Helm chart: the installed objects stay exactly the reviewed release. The checksum is a postcondition of the download, so a different manifest fails the plan before anything is applied.
+- **The `alekc/kubectl` provider for the Argo CD objects.** `kubernetes_manifest` of the Kubernetes provider needs the CustomResourceDefinition of an object at plan time, so it cannot plan an Application on a cluster where Argo CD is not installed yet. Namespaces and Secrets use the Kubernetes provider.
+- **No modules.** Each stack is used exactly once; a module boundary would only add inputs and outputs. A second cluster would be the reason to introduce one.
+
+### 9.2 Set up
+
+Prerequisites: [OpenTofu](https://opentofu.org/docs/intro/install/) 1.12, Docker Desktop running, and `kubectl` and a bash shell for the checks. The kind CLI is not needed on this path: the provider brings the kind library.
+
+The inputs, none of which is ever committed:
+
+- **The passphrase of the state**, at least 16 characters, from a password manager, as an environment variable. It is the key to the encrypted state ([9.4](#94-state-encryption-and-locks)), so it is not kept next to it:
+
+  ```bash
+  read -rs TF_VAR_state_passphrase && export TF_VAR_state_passphrase    # bash
+  ```
+  ```powershell
+  $env:TF_VAR_state_passphrase = Read-Host -MaskInput 'State passphrase'  # PowerShell 7
+  ```
+
+- **The database credentials of each environment**: copy `deploy/opentofu/platform/secrets.auto.tfvars.example` to `secrets.auto.tfvars` in the same directory (git-ignored) and fill it in with the credentials of the SecureStore ([6.3](#63-create-the-secrets)).
+- **The SecureStore**: the backend's own `secrets.bin` and `secrets.key` by default ([2.2](#22-obtain-the-key-file-existing-store) / [2.3](#23-create-your-own-store-independent-setup-only)); another store per environment in `secure_store_files`.
+
+Then, from the repository root, each stack with a saved and reviewed plan ([9.3](#93-plan-review-apply)):
+
+```bash
+tofu -chdir=deploy/opentofu/cluster init
+tofu -chdir=deploy/opentofu/cluster plan -out=tfplan
+tofu -chdir=deploy/opentofu/cluster apply tfplan
+kubectl --context kind-pocketadvisor get nodes
+
+tofu -chdir=deploy/opentofu/platform init
+tofu -chdir=deploy/opentofu/platform plan -out=tfplan
+tofu -chdir=deploy/opentofu/platform apply tfplan
+
+bash deploy/scripts/wait-for-app.sh pocketadvisor-root
+bash deploy/scripts/wait-for-app.sh pocketadvisor-dev
+bash deploy/scripts/wait-for-app.sh pocketadvisor-staging
+```
+
+The apply of the platform only ends once every Argo CD component has finished its rollout, and the root Application is applied only after Argo CD runs and the Secrets of every environment exist. An apply shows that the objects exist; that the hand-over worked is shown by `wait-for-app.sh` ([7.3](#73-check-a-release)). `tofu -chdir=deploy/opentofu/platform output` prints these commands and the port-forward of the Argo CD UI ([7.1](#71-set-up)).
+
+**A cluster set up before this section** (with `kind create cluster` and `create-secrets.sh`) is not adopted by the cluster stack. Either delete it (`kind delete cluster --name pocketadvisor`, which deletes its data too) and start from the cluster stack, or keep it and use only the platform stack, which works on any cluster named `pocketadvisor`. In the second case, import the namespaces and Secrets that already exist before the first apply, otherwise it fails with "already exists" (the same three lines for `staging`). The Argo CD objects need no import: the server-side apply takes over their fields.
+
+```bash
+tofu -chdir=deploy/opentofu/platform import 'kubernetes_namespace_v1.environment["dev"]' pocketadvisor-dev
+tofu -chdir=deploy/opentofu/platform import 'kubernetes_secret_v1.database["dev"]' pocketadvisor-dev/pocketadvisor-database
+tofu -chdir=deploy/opentofu/platform import 'kubernetes_secret_v1.secure_store["dev"]' pocketadvisor-dev/pocketadvisor-secure-store
+```
+
+### 9.3 Plan, review, apply
+
+A change is always planned into a file, the file is read, and exactly that file is applied: `apply tfplan` does not plan again and does not ask again, so the review happens before it. A plan made from other inputs, or after the cluster changed, is a different plan, and the stale one is rejected.
+
+What to read in a plan:
+
+- **The target.** The platform stack checks the nodes behind its context before it plans anything (`target.tf`). A plan that suddenly creates everything usually means an empty or different state, or another cluster, not that the objects disappeared.
+- **The actions, not the summary.** `+` creates, `~` updates in place, `-` deletes, `-/+` replaces (delete, then create). A replaced Secret only means a short gap, but a destroyed namespace or cluster takes the data with it, so those plans fail on `prevent_destroy` instead of being applied ([9.5](#95-changes)). The values of the Secrets are shown as `(sensitive value)`: only the fact that they change is visible.
+- **Unknown values** (`(known after apply)`) are normal for objects that do not exist yet.
+
+`-detailed-exitcode` gives the result of a plan to a script: `0` no changes, `2` changes (a success, not an error), `1` an error. The CI scripts read it that way. For a summary of a saved plan, only the addresses and actions are needed, and only they leave the machine: the full JSON of a plan contains the secret values, so it never goes into an issue, a log or an AI chat.
+
+```bash
+tofu -chdir=deploy/opentofu/platform show -json tfplan | jq -r '.resource_changes[] | "\(.change.actions | join(",")) \(.address)"'
+```
+
+### 9.4 State, encryption and locks
+
+- **Local state.** Each stack keeps its state in `terraform.tfstate` in its own directory, git-ignored. One person changes one cluster on one machine, so a remote backend would add a service and its credentials without a second writer to coordinate. The local backend still locks the state during an operation, so two runs on the same machine cannot write it at the same time.
+- **Encrypted state and plans.** The state of the cluster holds the client key of its admin user, the state of the platform the database passwords and the SecureStore key of every environment, and a saved plan the same values. Both stacks encrypt the state and every saved plan with AES-GCM, with a key derived from the passphrase (PBKDF2), and `enforced = true` means that an unencrypted state or plan is never written. `sensitive` only hides a value in the output of the CLI; the encryption is what protects the files. The Kind provider also writes a kubeconfig with the same admin key next to the cluster stack (`deploy/opentofu/cluster/pocketadvisor-config`, git-ignored); `kubectl` uses the context it merged into your own kubeconfig.
+- **Losing the state or the passphrase** does not change the cluster, but OpenTofu no longer knows which objects it manages. The platform objects can be imported again ([9.2](#92-set-up)); the cluster cannot be adopted by the cluster stack, so it would have to be recreated, which loses the data. The encrypted state files can be copied to a backup as they are; the passphrase is kept apart from them.
+- **The dependency lock** (`.terraform.lock.hcl`) records the exact provider releases and their checksums. CI initialises with `-lockfile=readonly`, so a provider that is not the reviewed one fails instead of being installed. A provider update is a change of its own: `tofu init -upgrade`, then `tofu providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64` so the file has the checksums of every system, then a new plan, in one reviewed commit. Deleting the lock file is never the fix for an init error. The state lock and the dependency lock protect different things: the first, the state against a second writer; the second, the choice of the providers.
+
+### 9.5 Changes
+
+- **Rotate a Secret.** Replace `secrets.bin` (or the password in `secrets.auto.tfvars`), plan, and the plan shows an in-place update of that Secret. After the apply, restart the API (`kubectl --context kind-pocketadvisor -n pocketadvisor-<env> rollout restart deployment/pocketadvisor-api`): a running pod does not read a changed Secret. A new database password has to be set in PostgreSQL first ([5.9](#59-secret-management-and-rotation)).
+- **Upgrade Argo CD.** Change the version, the commit and the SHA-256 in `argocd.tf` together. The plan lists every object of the release that changes, and the apply waits for the rollouts. Going back is a revert and a new plan, but read the release notes first: a newer release may have migrated objects that the older one cannot read.
+- **Add an environment.** Its values file and Application ([7](#7-continuous-delivery-with-argo-cd-gitops)), its name in `environments` and its credentials in `secrets.auto.tfvars`. The plan shows one namespace and two Secrets to create.
+- **Rename an address.** A `moved` block keeps the object, otherwise the plan deletes the old address and creates the new one.
+- **Remove an environment, change or delete the cluster.** Every change of a Kind cluster (node image, port mapping) replaces it, and deleting a namespace deletes the environment's database, so these plans fail on `prevent_destroy`. When it is really intended, it is a deliberate change: take the environment out of Argo CD first ([7.6](#76-limits-and-clean-up)), save the data that matters, remove the guard in the same reviewed change, read the plan (it must show the destroy or the replacement and nothing else), apply, and put the guard back.
+
+### 9.6 Drift
+
+A change made outside OpenTofu (a deleted Secret, an edited `argocd-cm`) shows up in the next plan as an action that brings the object back to the configuration. Then a person decides: if the configuration is still right, the apply restores it; if the change should stay, the configuration is changed to match, and then planned again. `tofu plan -refresh-only` shows only how the state differs from the cluster, without proposing changes to the objects. Fields that the configuration does not declare are not drift: Argo CD writes its own keys into `argocd-secret`, for example, and the plan ignores them.
+
+Unlike Argo CD, OpenTofu does not reconcile continuously: it finds drift only when someone plans. CI plans on every run, but on its own fresh clusters. On the developer machine, plan before every change, and a plan with changes that nobody made in the configuration is the drift to explain first.
+
+### 9.7 Evidence in CI
+
+- **`opentofu-static`** (stage 1): `tofu fmt -check`, `tofu validate` of both stacks with exactly the providers of the lock files, and a Trivy misconfiguration scan of the configurations.
+- **`opentofu`** (next to the build, on a clean runner): first a negative control, a `cluster.yaml` with an untranslated field that the plan must reject with the expected message. Then the cluster from a saved plan, compared with `cluster.yaml` (the Kubernetes version of the pinned node image, every port mapping on its loopback address), and a second plan that must find no changes. Then the platform with the root Application, which must become Synced and Healthy, and again a second plan without changes. Last, drift: the `dev` database Secret is deleted by hand, and the next plan must create exactly that Secret and nothing else (exit code `2`), its apply must restore it, and the plan after it must be empty.
+- **`argocd`**: the platform stack prepares Argo CD and the Secrets of the cluster it tests, without the root Application (`bootstrap_root_application = false`), which follows `main` while the job tests the commit. After the syncs and the self-heal test, a plan must find no changes.
+
+What this does not show: a run on Windows, the developer's system (CI runs on Linux); that the passphrase and the state are kept safe; and the recovery of the data in the database volumes, which nothing backs up yet.
+
+### 9.8 Limits and clean-up
+
+- The state is local, on one machine. There is no shared state and no automatic backup of it.
+- Drift on the developer's cluster is only found by a plan; nothing plans on a schedule there.
+- The node image is pinned for kind v0.33.0, but the provider brings its own kind library. A provider update is therefore tested by the `opentofu` job (it creates a cluster from the pinned image) before it can be merged.
+- `install-opentofu.sh` pins OpenTofu by version and SHA-256 like Trivy. Updating it means changing both values and `required_version` in both stacks together.
+
+To delete everything, including the data: `kind delete cluster --name pocketadvisor`, then delete `terraform.tfstate` and its backups in both stack directories, because they describe a cluster that no longer exists. A `tofu destroy` stops on `prevent_destroy` by design ([9.5](#95-changes)).

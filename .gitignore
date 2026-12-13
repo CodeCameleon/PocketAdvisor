@@ -115,3 +115,19 @@ Thumbs.db
 
 # Python bytecode of the CI helper scripts, created when their tests run locally
 __pycache__/
+
+# OpenTofu (README section 9): the working directory with the downloaded providers, the local
+# state with its backups and lock, and saved plans. The state and the plans are encrypted, but
+# they belong to one machine and never into Git. The dependency lock file
+# (.terraform.lock.hcl) is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+tfplan
+*.tfplan
+# A local file for the inputs of the platform stack (passwords): never committed.
+secrets.auto.tfvars
+# The kubeconfig the Kind provider writes next to the cluster stack (<cluster name>-config).
+# It holds the admin key of the cluster.
+deploy/opentofu/cluster/*-config
