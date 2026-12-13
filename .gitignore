@@ -112,3 +112,6 @@ Thumbs.db
 
 # Throwaway SecureStore of the local integration test run (README section 2.8)
 .test-secrets/
+
+# Python bytecode of the CI helper scripts, created when their tests run locally
+__pycache__/
