@@ -9,8 +9,10 @@
 [![.NET SDK](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FCodeCameleon%2FPocketAdvisor%2Fmain%2FBackend%2Fglobal.json&query=%24.sdk.version&label=.NET%20SDK&logo=dotnet&color=512BD4)](Backend/global.json)
 [![TypeScript](https://img.shields.io/github/package-json/dependency-version/CodeCameleon/PocketAdvisor/dev/typescript?filename=Frontend%2Fpackage.json&logo=typescript&color=3178C6)](Frontend/package.json)
 ![PostgreSQL 19](https://img.shields.io/badge/PostgreSQL-19-4169E1?logo=postgresql&logoColor=white)
+
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Kubernetes: Kind + Helm](https://img.shields.io/badge/Kubernetes-Kind%20%2B%20Helm-326CE5?logo=kubernetes&logoColor=white)
+![GitOps: Argo CD](https://img.shields.io/badge/GitOps-Argo%20CD-EF7B4D?logo=argo&logoColor=white)
 
 ![Secret scan: Trivy](https://img.shields.io/badge/secret%20scan-Trivy-1904DA?logo=trivy)
 ![Dockerfile lint: hadolint](https://img.shields.io/badge/Dockerfile%20lint-hadolint-2496ED?logo=docker&logoColor=white)
@@ -23,7 +25,7 @@ A personal finance management web app for tracking income, expenses, and transfe
 - [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 26 and npm 11+](https://nodejs.org) (the version is in `Frontend/.nvmrc`, so `nvm use` or `fnm use` in `Frontend/` picks it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop) (for the database and, optionally, the containerized backend and frontend)
-- For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell
+- For the Kubernetes environments only ([6](#6-kubernetes-kind-and-helm)): [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) v0.33.0, [kubectl](https://kubernetes.io/docs/tasks/tools/) 1.37 and [Helm](https://helm.sh/docs/intro/install/) v4.3, and a bash shell. Argo CD ([7](#7-continuous-delivery-with-argo-cd-gitops)) is installed into the cluster by a script and needs no local tool of its own
 
 ---
 
@@ -364,7 +366,7 @@ If a finding has to be accepted rather than fixed, put an inline `# hadolint ign
 
 ## 5. Continuous integration
 
-The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository, except `publish` ([5.7](#57-publishing-and-attestations), `main` only), and no job uses repository secrets. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
+The pipeline is defined in `.github/workflows/ci.yml`. It runs for every pull request to `main` or `dev` and for every push to `main` or `dev`. `main` is the release branch and `dev` is the working branch. While a pull request from `dev` to `main` is open, a push to `dev` starts two runs on purpose: one checks the head of `dev`, the other the merge of `dev` into `main`. Every job only gets read access to the repository, except `publish` ([5.7](#57-publishing-and-attestations), `main` only), and no job uses repository secrets. The release workflow ([7.4](#74-releases-promotion-and-rollback)) also starts the pipeline by hand (`workflow_dispatch`) on the branch of each release pull request it opens, because a pull request opened with a workflow's own token starts no run, and its required checks would never report. Every action is pinned to a full commit SHA, with the version in a comment, and the checkout does not keep the token in the local Git configuration. Every job has a time limit, so a stuck step fails instead of running indefinitely. A new push to a pull request or to `dev` cancels the older run of the same pull request or branch, but runs on `main` are never cancelled, so every commit on `main` gets a full result.
 
 The two badges at the top of this README show the result of the latest run for a push to `main` and to `dev`, with the branch name in the label. GitHub's own badge always shows the workflow name and cannot be labelled, so the badges are rendered by [shields.io](https://shields.io), which reads the status of the same runs. They only count push runs: a pull request run is about the merge of the pull request, not about the branch itself, and GitHub would otherwise also count the run of a pull request from `dev` under `dev`.
 
@@ -376,9 +378,9 @@ backend-unit-tests  ─┤           ┌─ image-scan (pocketadvisor-api, pocke
 frontend-static     ─┤           │
 frontend-unit-tests ─┤           ├─ integration-tests (load ─ start ─ smoke test ─ full suite)
 dockerfile-lint     ─┼─ build ───┤
-secret-scan         ─┤           └─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
-chart-lint          ─┤
-gate-tests          ─┘
+secret-scan         ─┤           ├─ kind-deploy (dev + staging ─ version switch ─ rollback ─ pod replacement)
+chart-lint          ─┤           │
+gate-tests          ─┘           └─ argocd (Argo CD syncs dev + staging from this commit ─ smoke test ─ self-heal)
 ```
 
 | Job | What it checks | Local equivalent |
@@ -394,13 +396,14 @@ gate-tests          ─┘
 | `build` | Builds each image once, with the production Angular configuration, and saves it with checksums ([5.2](#52-build-once-scan-the-same-artifact)). | |
 | `image-scan` | Inventory, vulnerability scan and security gate of the built archives, once per image. | |
 | `kind-deploy` | Loads both built archives (after the same identity checks) into a Kind cluster created from `deploy/kind/cluster.yaml`, deploys them into the `dev` and `staging` environments with the scripts of section 6, and checks both from the runner through the port mappings, as a browser would. It then switches `dev` to another version and rolls it back, replaces the database pod and checks that the data is still there, and replaces the API pod. | [6](#6-kubernetes-kind-and-helm) |
+| `argocd` | Loads the same archives into a second Kind cluster, installs the pinned Argo CD release with `deploy/scripts/install-argocd.sh`, and creates the project and the Applications of `deploy/argocd/apps` with two changes: Argo CD renders this commit instead of `main`, and the built images replace the published ones (`deploy/kind/local-images.values.yaml`). It waits until both environments are Synced and Healthy at this commit and the PostSync smoke test passed, checks them from the runner, then scales a Deployment and deletes a Service by hand and checks that Argo CD reverts both. | [7](#7-continuous-delivery-with-argo-cd-gitops) |
 | `integration-tests` | Loads the built API archive and checks that it is the recorded image, starts it with its database, the Resend stub and the exchange rate stub through `docker-compose.yml` and the test override, and waits until all of them report healthy. A smoke test then checks that the running container is that image and answers `GET /health` from outside. Only if it passes does the full integration suite run against it over HTTP. A run that finds no tests fails. | [2.8](#28-integration-tests) |
 
-The first eight jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests and the Kind deployment only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
+The first eight jobs check the source and run in parallel. The build only starts when all of them have passed, and the scan, the integration tests, the Kind deployment and the Argo CD sync only start when the build has passed. Inside the integration test job, the smoke test runs first, so a broken image fails within seconds instead of after the whole suite. A job that was skipped because an earlier job failed has not checked anything, so a skipped job is not a passed one.
 
 The test jobs keep their results for 14 days, also when the job fails, so a failing test can be read without running the pipeline again: `backend-unit-test-results-<commit>-<attempt>`, `frontend-unit-test-results-<commit>-<attempt>`, and `integration-test-results-<commit>-<attempt>`, which also holds the logs of the database, stub and API containers.
 
-A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, and that both images can be deployed with the Helm chart, upgraded and rolled back. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
+A green run means that the source passed the static checks, that the unit tests passed, that the images could be built, that the security gate passed for the built images, that the built API image passed the integration tests from its HTTP API down to PostgreSQL, that both images can be deployed with the Helm chart, upgraded and rolled back, and that Argo CD can reconcile both environments from the commit and keeps them in that state. The integration tests do not cover the frontend together with the backend, nor the delivery of real emails: CI has no Resend key, so the emails go to the stub, and the exchange rates come from a stub instead of the Frankfurter API.
 
 ### 5.2 Build once, scan the same artifact
 
@@ -483,7 +486,7 @@ The scan only covers the current files, not the Git history. If a real secret is
 
 ### 5.6 Required checks
 
-The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Helm chart checks`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)`, `Integration tests` and `Kind deployment`.
+The workflow reports the results, but by itself it does not stop a pull request from being merged. The checks are made mandatory by a ruleset in the repository settings on GitHub, which applies to both `main` and `dev`. The ruleset requires a pull request for every change to these branches, and it only allows the merge once the following status checks have passed: `Backend static checks`, `Backend unit tests`, `Frontend static checks`, `Frontend unit tests`, `Dockerfile lint`, `Secret scan`, `Helm chart checks`, `Security gate unit tests`, `Build images`, `Image scan (pocketadvisor-api)`, `Image scan (pocketadvisor-web)`, `Integration tests`, `Kind deployment` and `Argo CD sync`.
 
 ### 5.7 Publishing and attestations
 
@@ -503,16 +506,21 @@ gh attestation verify oci://ghcr.io/<owner>/<repository>/pocketadvisor-api@sha25
 
 The attestation shows where the digest came from. It does not show that the image is free of vulnerabilities: that is what the security gate decided for this digest's content.
 
+Publishing does not deploy anything. The release workflow takes the published digests from here, verifies these attestations and proposes the release for `dev` in a pull request ([7.4](#74-releases-promotion-and-rollback)).
+
 ## 6. Kubernetes (Kind and Helm)
 
-Besides Docker Compose, the application can run in a local Kubernetes cluster, installed with a Helm chart. Each environment is a separate Helm release in its own namespace, with its own database, Secrets, configuration and ports, and it pins the version it runs in Git.
+Besides Docker Compose, the application can run in a local Kubernetes cluster, installed with a Helm chart. Each environment is a separate release in its own namespace, with its own database, Secrets, configuration and ports, and it pins the release it runs in Git.
+
+This section installs the environments by hand, with `helm` through `deploy/scripts/deploy.sh`. That is what CI does on its throwaway cluster, and it is the way to try out locally built images. On a cluster where Argo CD manages the environments ([7](#7-continuous-delivery-with-argo-cd-gitops)), the environments follow `main` and `deploy.sh` refuses to touch them, so the cluster, the images and the Secrets are prepared as below (6.1 to 6.3), but the deployment, the version switch and the rollback go through Git instead.
 
 | Path | Content |
 |---|---|
 | `deploy/kind/cluster.yaml` | The Kind cluster: one node, with the node image pinned by digest, and the port mappings of the environments on `127.0.0.1`. |
 | `deploy/charts/pocketadvisor/` | The chart: the API and web Deployments, the PostgreSQL StatefulSet with its persistent volume, the Services, a NetworkPolicy and a `helm test` smoke test. `values.yaml` holds the defaults, `values.schema.json` validates every value before rendering. |
-| `deploy/environments/<name>/values.yaml` | What differs per environment: the image version, the ASP.NET Core environment, the addresses and the ports. |
-| `deploy/scripts/` | `load-images.sh`, `create-secrets.sh` and `deploy.sh`, used the same way locally and in CI. Every command names the `kind-pocketadvisor` context explicitly, so the scripts never act on another cluster. |
+| `deploy/environments/<name>/values.yaml` | What differs per environment: the release it runs (the published images, by commit and digest), the ASP.NET Core environment, the addresses and the ports. |
+| `deploy/kind/local-images.values.yaml` | An override for `deploy.sh`: the locally built images loaded into the node, instead of the published ones the environment pins. |
+| `deploy/scripts/` | `load-images.sh`, `create-secrets.sh` and `deploy.sh`, used the same way locally and in CI (and the Argo CD scripts of section 7). Every command names the `kind-pocketadvisor` context explicitly, so the scripts never act on another cluster. |
 
 | Environment | Namespace | Frontend | API | Configuration |
 |---|---|---|---|---|
@@ -532,14 +540,16 @@ The cluster is a single node inside Docker. It shows how the deployment, the pro
 
 ### 6.2 Build and load the images
 
-The node of a Kind cluster has its own image store, separate from Docker's, so the images are built locally and then loaded into it. `docker compose build` tags them with `APP_VERSION` of `.env`, and that has to be the version the environment pins (`image.tag` in its values file, `0.4.0` at the moment). With `APP_VERSION=0.4.0` in `.env`:
+The environments pin the images that CI published to GitHub Container Registry ([5.7](#57-publishing-and-attestations)), by digest. To run images built on your machine instead, build them and load them into the node: a Kind node has its own image store, separate from Docker's. `docker compose build` tags them with `APP_VERSION` of `.env` (`0.4.0` here), and `deploy.sh` then gets the same version with the override file (6.4). With `APP_VERSION=0.4.0` in `.env`:
 
 ```bash
 docker compose build api web
 bash deploy/scripts/load-images.sh        # the version defaults to APP_VERSION of .env
 ```
 
-The environments use `pullPolicy: Never` for these local images, so an image that was not loaded fails with `ErrImageNeverPull` instead of a pull attempt from Docker Hub. The web image takes its API URL from the environment at start-up ([3.3](#33-run-the-frontend-in-docker-alternative-to-32)), so the same two images serve both environments. To run the images that CI published instead, set `api.image.repository`/`web.image.repository` to `ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api`/`-web`, the version to the commit SHA (or `digest` to the published digest), `pullPolicy` to `IfNotPresent`, and, while the packages are private, `imagePullSecrets` to a `docker-registry` Secret with a token that can read them.
+`deploy/kind/local-images.values.yaml` sets `pullPolicy: Never` for these local images, so an image that was not loaded fails with `ErrImageNeverPull` instead of a pull attempt from a registry, and it clears the digests of the environment, which would otherwise win over the tag. The web image takes its API URL from the environment at start-up ([3.3](#33-run-the-frontend-in-docker-alternative-to-32)), so the same two images serve both environments.
+
+The published images are pulled by the node itself. While the two packages on GitHub are private, the node needs a `docker-registry` Secret with a token that can read them, named in `imagePullSecrets` of the environment; once they are public (they contain no secret, the SecureStore is mounted at run time), it needs nothing.
 
 ### 6.3 Create the Secrets
 
@@ -558,11 +568,11 @@ For real isolation, give each environment its own store and credentials. `GENERA
 ### 6.4 Deploy an environment
 
 ```bash
-bash deploy/scripts/deploy.sh dev
-bash deploy/scripts/deploy.sh staging
+bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
+bash deploy/scripts/deploy.sh staging --values deploy/kind/local-images.values.yaml --set image.tag=0.4.0
 ```
 
-`deploy.sh` uses the same inputs (the chart, the environment's values file and any extra arguments) for every step, so what is checked is exactly what gets installed:
+Without the two extra arguments, `deploy.sh` installs the published release that the environment's values file pins. `deploy.sh` uses the same inputs (the chart, the environment's values file and any extra arguments) for every step, so what is checked is exactly what gets installed:
 
 1. `helm lint`, which also validates the values against `values.schema.json`,
 2. a server-side dry run of the rendered manifest against the cluster's API,
@@ -581,15 +591,14 @@ The API applies the database migrations before it starts listening, so its start
 
 ### 6.5 Switch the version, promote and roll back
 
-The version an environment runs is `image.tag` in its values file. A new version is built and loaded as in 6.2, then the line is changed and the environment deployed again:
+On a cluster without Argo CD, a new version is built and loaded as in 6.2 and deployed with its tag:
 
 ```bash
-# deploy/environments/dev/values.yaml: image.tag: "0.5.0"
-bash deploy/scripts/deploy.sh dev
+bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set image.tag=0.5.0
 helm history pocketadvisor --kube-context kind-pocketadvisor -n pocketadvisor-dev
 ```
 
-`--set image.tag=0.5.0` on the `deploy.sh` command line does the same for a one-off test, but it is not kept in Git, so the next deployment from the values file switches back. Promotion to staging is the same one-line change in `deploy/environments/staging/values.yaml`, to a version that already ran in dev: the image is not rebuilt, the same artifact moves on.
+This is not kept in Git, so it is for trying a version out (and for CI). The release an environment runs on record is the one in its values file, which changes only through a pull request: a release to `dev` and a promotion to `staging` copy published digests there, the same artifact moves on and is never rebuilt ([7.4](#74-releases-promotion-and-rollback)).
 
 The rolling update starts the new pod first and removes the old one only when the new one is ready (`maxSurge: 1`, `maxUnavailable: 0`), so a version that never becomes ready leaves the old one serving, and `helm upgrade --wait` fails after the timeout. A failed release is not rolled back automatically, a person decides between a rollback and a fix:
 
@@ -606,7 +615,7 @@ kubectl --context kind-pocketadvisor -n pocketadvisor-dev get deployments \
   -o custom-columns='DEPLOYMENT:.metadata.name,IMAGE:.spec.template.spec.containers[0].image'
 ```
 
-A rollback creates a new revision with the objects of the earlier one. Afterwards, change the values file in Git as well, otherwise the next `deploy.sh` brings the faulty version back. A rollback does not touch the database: the migrations a newer API version applied stay applied, so rolling back across a migration is only safe if the migration is backward compatible.
+A rollback creates a new revision with the objects of the earlier one. It only lasts until the next `deploy.sh` with the faulty version. With Argo CD the rollback is a revert in Git instead ([7.4](#74-releases-promotion-and-rollback)). A rollback does not touch the database: the migrations a newer API version applied stay applied, so rolling back across a migration is only safe if the migration is backward compatible.
 
 ### 6.6 Checks
 
@@ -632,3 +641,119 @@ kind delete cluster --name pocketadvisor                                        
 ```
 
 The persistent volume of Kind is a directory inside the node container, not a backup. A backup of the database is not part of this setup yet.
+
+## 7. Continuous delivery with Argo CD (GitOps)
+
+The environments of section 6 can also be managed by [Argo CD](https://argo-cd.readthedocs.io), running in the same Kind cluster. Then what runs is decided only in Git: the desired state of each environment is the chart and its values file on `main`, Argo CD fetches it, compares it with the cluster and applies the difference, and nobody runs `helm` or `kubectl apply` against the environments.
+
+| Path | Content |
+|---|---|
+| `deploy/argocd/install/` | The Argo CD installation: the namespace and the settings (`argocd-cm.yaml`) applied on top of the upstream manifest of one pinned release. |
+| `deploy/argocd/bootstrap/` | The root Application and its project, the only two objects applied by hand. The root Application reconciles `deploy/argocd/apps` from `main`. |
+| `deploy/argocd/apps/` | The `pocketadvisor` project and one Application per environment, so adding or changing an environment is a pull request as well. |
+| `deploy/scripts/install-argocd.sh`, `bootstrap-gitops.sh`, `wait-for-app.sh` | Install (or upgrade) Argo CD, hand the environments over to it, and wait for a sync with its result. |
+| `.github/workflows/release.yml` | Release management: proposes new releases and promotions as pull requests (7.4). |
+
+Each step has one owner, and none of them does the next one's job:
+
+| Step | Who | Evidence |
+|---|---|---|
+| Build, test, scan and publish the images | CI on `main` ([5](#5-continuous-integration)) | The digests, with signed build provenance and SBOM |
+| Propose a release (which digests an environment runs) | The release workflow, as a pull request | The diff of the values file, the verified provenance, the change log |
+| Approve it | A person, by merging the pull request, after CI passed on it | The merge commit on `main` |
+| Apply it | Argo CD | Sync status, the synced revision, the operation result |
+| Verify it | The PostSync smoke test, the probes, and a check from outside | Health status, the smoke test's log, `curl` |
+
+### 7.1 Set up
+
+On a new cluster (6.1), with the Secrets of both environments (6.3), which are the one input that never comes from Git:
+
+```bash
+kind create cluster --config deploy/kind/cluster.yaml
+bash deploy/scripts/create-secrets.sh dev
+bash deploy/scripts/create-secrets.sh staging
+bash deploy/scripts/bootstrap-gitops.sh
+```
+
+`bootstrap-gitops.sh` refuses to start while a Secret is missing. It installs Argo CD with `install-argocd.sh`, applies the root Application and waits until the root and both environments are Synced and Healthy. To open the UI:
+
+```bash
+kubectl --context kind-pocketadvisor -n argocd port-forward service/argocd-server 8443:443
+kubectl --context kind-pocketadvisor -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+```
+
+Then open `https://localhost:8443` and log in as `admin` (the certificate is self-signed). The environments are reachable on the same addresses as in section 6. The nodes pull the published images from GitHub Container Registry, so the packages must be public or the environment needs a pull Secret (6.2). An environment whose values file does not pin a release yet (empty tag and digests) stays Degraded until its first release pull request is merged (7.4).
+
+`install-argocd.sh` installs Argo CD v3.6.6 from the commit its tag pointed to and checks the manifest's SHA-256 before anything is applied, so a moved tag or a changed download cannot change what gets installed. Running it again changes nothing, and upgrading Argo CD means changing the version, the commit and the checksum in the script together, in a reviewed commit. Argo CD does not manage itself here: its own installation is that script, not an Application.
+
+### 7.2 How Argo CD applies a change
+
+Every Application renders `deploy/charts/pocketadvisor` from `main` with the values file of its environment, as the Helm release `pocketadvisor` (so the objects have the same names as with `deploy.sh`), into its own namespace. Helm only renders the chart here: the lifecycle belongs to Argo CD, so there is no Helm release history, and `helm history` or `helm rollback` do not apply to these environments.
+
+- **Polling.** The cluster runs on a developer machine, so GitHub cannot call a webhook. Argo CD checks the repository every minute (plus up to 30 seconds of jitter). *Refresh* in the UI checks at once.
+- **Automated sync.** A new commit on `main` that changes the rendered manifest of an environment is applied without a manual step: the approval was the pull request. Failed syncs are retried five times, with a growing delay.
+- **Self-heal.** A change made directly on the cluster (a `kubectl scale`, `edit` or `delete` of an object Argo CD manages) makes the Application OutOfSync, and Argo CD reverts it to what Git describes. An urgent change belongs in a pull request too, because changing the cluster by hand only lasts until the next reconciliation.
+- **Prune.** An object removed from the chart is deleted from the cluster, after everything else was applied and healthy (`PruneLast`). The database volume claim is not an object of the chart, so pruning never deletes the data.
+- **Smoke test.** Argo CD does not run Helm test hooks, so the chart's test pod is also an Argo CD `PostSync` hook. It runs after every sync, once all workloads are healthy, and checks the API's `/health` and the frontend's `config.js` through their Services. If it fails, the sync fails. The pod is kept until the next sync, so `kubectl logs pocketadvisor-smoke-test` shows the last result.
+- **Restrictions.** The `pocketadvisor` project only allows this repository as a source, only the two namespaces as destinations, and only the kinds the chart renders (Deployment, StatefulSet, Service, Pod, NetworkPolicy, and the Namespace itself). Secrets are not on the list: Argo CD can neither create nor overwrite them, so a Secret that ended up in Git would make the sync fail instead of being applied. Objects in the namespaces that no Application owns are reported in the UI, except the two Secrets and the database volume claim.
+- **One owner.** Argo CD marks every object it applies with a tracking annotation, and `deploy.sh` refuses to deploy into a namespace whose objects carry it, so Helm and Argo CD never write the same objects. Deleting an Application (or its file) does not delete the workloads, because the Applications have no resources finalizer: deleting an environment is a separate decision (7.6).
+
+### 7.3 Check a release
+
+A release is only done when all three of these hold, because each answers a different question:
+
+```bash
+bash deploy/scripts/wait-for-app.sh pocketadvisor-dev "$(git rev-parse origin/main)"
+kubectl --context kind-pocketadvisor -n argocd get applications
+kubectl --context kind-pocketadvisor -n pocketadvisor-dev logs pocketadvisor-smoke-test
+curl -i http://localhost:5300/health
+```
+
+- **Sync status `Synced`, at the expected revision:** the cluster matches that commit of `main`. `OutOfSync` means the cluster differs from Git, either because a change is on its way or because of drift.
+- **Last operation `Succeeded`:** the sync was applied and its PostSync smoke test passed.
+- **Health status `Healthy`:** every Deployment and the StatefulSet finished its rollout and the probes pass. `Progressing` is a rollout still under way, `Degraded` a workload that failed (for example an image that cannot be pulled).
+
+`wait-for-app.sh` waits for all three, prints every change of state, and fails as soon as the sync of the expected revision fails. `Synced` alone is not enough (the new pods may still be starting or failing), and neither is a `200` from the API (an old pod may still be answering during a rollout): the images of the Deployments show which release actually runs:
+
+```bash
+kubectl --context kind-pocketadvisor -n pocketadvisor-dev get deployments \
+  -o custom-columns='DEPLOYMENT:.metadata.name,IMAGE:.spec.template.spec.containers[0].image'
+```
+
+### 7.4 Releases, promotion and rollback
+
+The release of an environment is three lines of its values file: `image.tag` (the commit of `main` the images were built from, which also labels the pods) and the `digest` of the API and the web image, which decide what runs, because a tag can be moved. Only `.github/workflows/release.yml` writes these lines, always in a pull request to `main`:
+
+```
+push to main ─ CI: build, test, scan, publish ─ release workflow ─ PR "Released <commit> to dev."
+                                                                       │ CI on the PR, review, merge
+                                                                       ▼
+                                                     Argo CD syncs dev ─ smoke test
+release workflow, by hand: staging ─ PR "Promoted <commit> to staging." ─ merge ─ Argo CD syncs staging
+```
+
+- **Release to dev (automatic).** After every successful CI run of a push to `main`, the workflow resolves the two digests that `publish` pushed for that commit and verifies their build provenance with `gh attestation verify`: signed by `ci.yml` of this repository, for exactly that commit of `refs/heads/main`, on a GitHub-hosted runner. An image pushed by hand, or built from another branch, is rejected. It then opens a pull request that changes the three lines in `deploy/environments/dev/values.yaml`, with the change log of `Backend/` and `Frontend/` since the release dev runs. If neither directory changed (a commit with only documentation, chart or environment changes, including the merge of a release pull request itself), the images have the same content and nothing is proposed.
+- **Promotion to staging (by hand).** *Actions > release > Run workflow*, environment `staging`. It copies the tag and the digests that `dev` runs into `deploy/environments/staging/values.yaml`, verifies the same provenance again, and opens the pull request. The digests are copied, not looked up again by tag, so staging runs exactly the artifact that ran in dev; there is no build for staging.
+- **Choosing a version (by hand).** The same workflow with environment `dev` and the full SHA of a commit of `main` proposes that commit's images for dev, for example an earlier one.
+- **Approval.** Merging the pull request is the release decision. The workflow starts CI on the release branch itself, so the pull request gets its required checks (5.6) like any other, including the Helm chart checks with the new values and the Argo CD sync job. The merge to `main` is applied by Argo CD within about a minute.
+- **Rollback.** Revert the release pull request's commit (`git revert`, as a pull request to `main`): the values file returns to the previous digests and Argo CD rolls the Deployments back to them. A revert keeps the history: the faulty release and its rollback both stay on record. The Rollback button of Argo CD is not used: it is disabled while automated sync is on, and it would only change the cluster, not the desired state in Git, so the next sync would bring the faulty release back. Neither way touches the database: the migrations a newer API version applied stay applied, so rolling back across a migration is only safe if the migration is backward compatible.
+
+The workflow needs one repository setting: *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*. It only creates them. Approving and merging stays with a person. The workflow has its own permissions (`contents: write` for the release branch, `pull-requests: write`, `actions: write` to start CI, and read access to the packages and the attestations), while CI keeps its read-only defaults. The release pull requests go to `main`, the branch Argo CD follows, so `dev` gets the new values files with the next merge of `main` into `dev`, as with any other change on `main`.
+
+### 7.5 Evidence in CI
+
+The `argocd` job of CI ([5.1](#51-jobs)) runs this section on every pull request and push, on the images built by that run: it installs the pinned Argo CD into a fresh Kind cluster, creates the project and the Applications of `deploy/argocd/apps` with only the revision (this commit instead of `main`) and the images (the built ones instead of the published ones) changed, and waits with `wait-for-app.sh` until both environments are Synced and Healthy at that commit and the smoke test passed. Then it scales the staging frontend to four replicas and deletes the dev frontend's Service by hand, and checks that Argo CD scales it back to the two replicas of Git and recreates the Service, without anyone running a command. It also fails if the project allows Secrets. The root Application is not part of the test, because it follows `main` by design.
+
+### 7.6 Limits and clean-up
+
+- The chart and the values files are read from `main` by both environments. A chart change therefore reaches dev and staging with the same merge. Only the images go through dev first. CI (the Kind deployment and the Argo CD sync job) tests a chart change on both environments before the merge.
+- Argo CD polls GitHub, so a merged change takes up to about 90 seconds to be noticed. A webhook would need the cluster to be reachable from GitHub.
+- The cluster is a single Kind node with a single Argo CD instance, without high availability or backups of its own. Its state can be rebuilt at any time from Git with `bootstrap-gitops.sh`, apart from the Secrets and the data in the database volumes.
+
+To stop Argo CD from managing an environment, delete the root Application first (otherwise it recreates the others from Git), then the environment's Application: the workloads keep running. They still carry Argo CD's tracking annotation, so `deploy.sh` keeps refusing until they are deleted with `kubectl delete deployment,statefulset,service,networkpolicy -l app.kubernetes.io/part-of=pocketadvisor` in that namespace. The volume claim and the Secrets stay. Deleting the namespace deletes the environment with its data:
+
+```bash
+kubectl --context kind-pocketadvisor -n argocd delete application pocketadvisor-root pocketadvisor-dev pocketadvisor-staging
+kubectl --context kind-pocketadvisor delete namespace pocketadvisor-dev     # deletes the data and the Secrets
+kubectl --context kind-pocketadvisor delete namespace argocd                # removes Argo CD (the CRDs stay)
+```
