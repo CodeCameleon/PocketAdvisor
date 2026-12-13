@@ -128,3 +128,6 @@ tfplan
 *.tfplan
 # A local file for the inputs of the platform stack (passwords): never committed.
 secrets.auto.tfvars
+# The kubeconfig the Kind provider writes next to the cluster stack (<cluster name>-config).
+# It holds the admin key of the cluster.
+deploy/opentofu/cluster/*-config

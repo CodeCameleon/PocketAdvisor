@@ -14,9 +14,10 @@ spec:
     repoURL: https://github.com/CodeCameleon/PocketAdvisor.git
     # main is the release branch: only reviewed changes that passed CI reach it.
     targetRevision: main
+    # Only the files directly in this directory (Argo CD does not recurse by default). The
+    # default is not written out: Argo CD drops default values when it writes the Application
+    # back, so the platform stack of OpenTofu would plan to add it again after every sync.
     path: deploy/argocd/apps
-    directory:
-      recurse: false
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

@@ -154,6 +154,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Cluster", "Cluster", "{6B39
 		..\deploy\opentofu\cluster\variables.tf = ..\deploy\opentofu\cluster\variables.tf
 		..\deploy\opentofu\cluster\main.tf = ..\deploy\opentofu\cluster\main.tf
 		..\deploy\opentofu\cluster\outputs.tf = ..\deploy\opentofu\cluster\outputs.tf
+		..\deploy\opentofu\cluster\.terraform.lock.hcl = ..\deploy\opentofu\cluster\.terraform.lock.hcl
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Platform", "Platform", "{74A7277D-4F3A-4BE3-82A7-81A5112A7A3B}"
@@ -167,6 +168,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Platform", "Platform", "{74
 		..\deploy\opentofu\platform\bootstrap.tf = ..\deploy\opentofu\platform\bootstrap.tf
 		..\deploy\opentofu\platform\outputs.tf = ..\deploy\opentofu\platform\outputs.tf
 		..\deploy\opentofu\platform\secrets.auto.tfvars.example = ..\deploy\opentofu\platform\secrets.auto.tfvars.example
+		..\deploy\opentofu\platform\.terraform.lock.hcl = ..\deploy\opentofu\platform\.terraform.lock.hcl
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Observability", "Observability", "{007DFA44-3C67-4368-B0C7-CD5F2CB6B433}"
