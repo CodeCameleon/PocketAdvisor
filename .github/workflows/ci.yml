@@ -727,8 +727,17 @@ jobs:
               [ "$(running_image "${component}")" = "pocketadvisor-${component}:$1" ] \
                 || { echo "${component} runs $(running_image "${component}"), not $1." >&2; exit 1; }
             done
-            [ "$(curl --fail --silent --max-time 10 http://localhost:5300/health)" = "Healthy" ]
-            echo "dev runs $1 and reports Healthy."
+            # A finished rollout does not mean the NodePort already routes only to the new pods:
+            # the old pod is still terminating, so a request can hang on it. Retry for a while.
+            for _ in $(seq 1 30); do
+              if [ "$(curl --silent --max-time 5 http://localhost:5300/health || true)" = "Healthy" ]; then
+                echo "dev runs $1 and reports Healthy."
+                return 0
+              fi
+              sleep 2
+            done
+            echo "dev runs $1 but did not report Healthy within 60 seconds." >&2
+            exit 1
           }
 
           bash deploy/scripts/deploy.sh dev --values deploy/kind/local-images.values.yaml --set-string "image.tag=${next}"
