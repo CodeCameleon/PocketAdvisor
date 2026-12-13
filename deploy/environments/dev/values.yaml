@@ -14,12 +14,12 @@
 # the application, once it verified the signed build provenance of both digests. Rolling back
 # is reverting that pull request's commit. Empty until the first release pull request.
 image:
-  tag: ""
+  tag: "85ece7a6ff3be0e4d6dd1ddcebdac130f4e908af"
 
 api:
   image:
     repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-api
-    digest: ""
+    digest: "sha256:1f697a1aa51c62adc7d29902bd1491f99eecafc76142bcd8d3d5d0d3a4c35e30"
   environment: Development
   publicUrl: http://localhost:5300
   service:
@@ -30,7 +30,7 @@ api:
 web:
   image:
     repository: ghcr.io/codecameleon/pocketadvisor/pocketadvisor-web
-    digest: ""
+    digest: "sha256:50ded0d30129f0a7ee893f0c4bdc17eea02e904e8bc5929d3db328020638d753"
   publicUrl: http://localhost:4300
   service:
     type: NodePort
