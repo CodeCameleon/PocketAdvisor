@@ -848,7 +848,7 @@ jobs:
         run: |
           # The expressions in single quotes are yq's, not the shell's.
           # shellcheck disable=SC2016
-          for file in deploy/argocd/apps/*.yaml; do
+          for file in deploy/argocd/apps/project.yaml deploy/argocd/apps/pocketadvisor-*.yaml; do
             echo "---"
             yq '
               (select(.kind == "Application") | .spec.source.targetRevision) = strenv(GITHUB_SHA) |

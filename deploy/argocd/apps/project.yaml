@@ -6,6 +6,10 @@ kind: AppProject
 metadata:
   name: pocketadvisor
   namespace: argocd
+  annotations:
+    # Synced before the Applications (wave 0) that refer to it, so their first sync does
+    # not fail with "project pocketadvisor does not exist" and wait for a retry.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   description: The PocketAdvisor environments of the local Kind cluster.
   # Only this repository.
