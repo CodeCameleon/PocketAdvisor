@@ -140,7 +140,7 @@ services:
   # changed in the UI. There is no login and no admin user: anonymous users get the Editor role,
   # which Explore needs, nothing they create is kept, because Grafana has no volume.
   grafana:
-    image: grafana/grafana:13.3.3
+    image: grafana/grafana:13.4.0
     profiles: [observability]
     restart: unless-stopped
     environment:
